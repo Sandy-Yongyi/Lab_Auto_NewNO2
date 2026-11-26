@@ -78,10 +78,8 @@ class MotionFrameByFramePlanning:
 
         moving_frame.AxisList = axis_list
         moving_frame.Operate = final_operate(requested_operate(proc), enable_value)
-        moving_frame.Gun_cont1 = 0
-        moving_frame.Gun_cont2 = 0
         moving_frame.HeartBeat = proc.plc_data.HeartBeat
-        moving_frame.Control = 0x04 if self.cleaning_planner.has_any_frame_data(proc.frame_queue_manager) else 0
+        moving_frame.Status = int(self.cleaning_planner.has_any_frame_data(proc.frame_queue_manager))
         return moving_frame
 
     def _build_lidar_fault_return(self, proc, axis_list, servo_alarm):

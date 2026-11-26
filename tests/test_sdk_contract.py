@@ -48,8 +48,8 @@ assert not multiprocessing.active_children()
         self.assertTrue(issubclass(AxisData, PlcFrame))
         self.assertIsNot(AxisData, FrameAxisData)
         self.assertIsInstance(AxisFrameData([FrameAxisData(10, 20, 5)]).FrameData[0], FrameAxisData)
-        self.assertEqual(134, len(SendMovingFrameData().to_bytes()))
-        self.assertEqual(134, len(ReceiveMovingFrameData().to_bytes()))
+        self.assertEqual(498, len(SendMovingFrameData().to_bytes()))
+        self.assertEqual(498, len(ReceiveMovingFrameData().to_bytes()))
 
     def test_open_project_code_uses_only_supported_sdk_imports(self):
         offenders = []

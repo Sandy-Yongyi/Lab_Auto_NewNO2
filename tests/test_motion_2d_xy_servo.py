@@ -125,10 +125,10 @@ class XYServoTests(unittest.TestCase):
         frame = planner.build_moving_frame(proc)
         self.assertEqual((7, 7), (frame.AxisList[9].Status, frame.AxisList[19].Status))
         self.assertEqual((200, 200), (frame.AxisList[8].Speed, frame.AxisList[18].Speed))
-        self.assertEqual((0, 0), (frame.Gun_cont1, frame.Gun_cont2))
+        self.assertEqual((0, 0), (frame.ChainControl, frame.ChainSpeed))
         restored, _ = type(frame).from_bytes(frame.to_bytes())
         self.assertEqual((7, 7), (restored.AxisList[9].Status, restored.AxisList[19].Status))
-        self.assertEqual(0x0004, restored.Control & 0xFFFF)
+        self.assertEqual(0x0001, restored.Status & 0xFFFF)
 
     def test_pc_auto_status_bit_does_not_trigger_servo_alarm(self):
         self.put(200)

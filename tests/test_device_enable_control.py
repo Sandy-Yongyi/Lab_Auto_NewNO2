@@ -4,15 +4,18 @@ from types import SimpleNamespace
 
 
 class DeviceEnableTests(unittest.TestCase):
-    def test_new_operate_and_control_fields_serialize_independently(self):
+    def test_updated_send_payload_serializes_independent_fields_and_lidar_slots(self):
         import struct
         from model.MovingFrameData import SendMovingFrameData
-        frame = SendMovingFrameData(Operate=127, Control=2, HeartBeat=123)
+        frame = SendMovingFrameData(Operate=127, ChainControl=2, ChainSpeed=30, HeartBeat=123, Status=1)
+        frame.LidarList[8].OcclPointCount = 101
         raw = frame.to_bytes()
+        self.assertEqual(SendMovingFrameData.FRAME_SIZE, len(raw))
         self.assertEqual(127, struct.unpack_from('>i', raw, 0)[0])
-        self.assertEqual(2, struct.unpack_from('>h', raw, 12)[0])
+        self.assertEqual((2, 30, 123, 1), struct.unpack_from('>4h', raw, 4))
+        self.assertEqual(tuple([0] * 8 + [101]), struct.unpack_from('>9h', raw, 12))
         restored, _ = SendMovingFrameData.from_bytes(raw)
-        self.assertEqual((127, 2, 123), (restored.Operate, restored.Control, restored.HeartBeat))
+        self.assertEqual(101, restored.LidarList[8].OcclPointCount)
         self.assertFalse(hasattr(frame, 'Enable'))
 
     def test_worker_interlock_and_command_frame(self):

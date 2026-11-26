@@ -36,12 +36,13 @@ class ReturnEnableTests(unittest.TestCase):
         proc.plc_data = fixture.plc_data
         proc.device_enable_mask = 1
         proc.frame_queue_manager = Mock(active_directions=("left", "right"), frame_stack={})
+        proc.read_data_config["radius_num"] = 100
         planner = MotionFrameByFramePlanning()
         proc.plc_data.AxisList[9].Pos = 0
         proc.plc_data.AxisList[18].Pos = 120
         proc.plc_data.AxisList[19].Pos = 130
-        raw.put({"lidar_status": 1, "left": AxisFrameData()})
-        raw.put({"lidar_status": 0, "right": AxisFrameData()})
+        raw.put({"lidar_status": 0, "lidar_occlusion_counts": [0] * 8 + [101], "left": AxisFrameData()})
+        raw.put({"lidar_status": 0, "lidar_occlusion_counts": [0] * 8 + [100], "right": AxisFrameData()})
 
         proc._process_frame_data()
         self.assertTrue(raw.empty())

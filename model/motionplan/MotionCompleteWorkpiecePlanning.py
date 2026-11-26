@@ -172,11 +172,8 @@ class MotionCompleteWorkpiecePlanning:
 
         moving_frame.AxisList = axis_list
         moving_frame.Operate = final_operate(requested_operate(proc), enable_value)
-        moving_frame.Gun_cont1 = 0
-        moving_frame.Gun_cont2 = 0
         moving_frame.HeartBeat = proc.plc_data.HeartBeat
-        moving_frame.Control = 0x04 if self.cleaning_planner.has_any_workpiece(proc.frame_queue_manager) else 0
-        # logger.info(f"生成 SendMovingFrameData: Operate={moving_frame.Operate:032b}, Control={moving_frame.Control}")
+        moving_frame.Status = int(self.cleaning_planner.has_any_workpiece(proc.frame_queue_manager))
         return moving_frame
 
     def _resolve_clean_mode_state(self, proc, force_disable_all):

@@ -1,8 +1,15 @@
-# 使用V0.1.2的SDK版本
-
 # 激光仿形自动喷涂系统
 
 基于 PyQt6 的控制中心，负责激光采集、点云处理、运动规划、PLC 通讯与点云保存。根目录唯一 Python 启动文件为 `main.py`。
+
+## 当前版本与采集更新
+
+本仓库源码中的 `acquisition_sdk.__version__` 为 `0.1.2`，`SDK_API_VERSION` 为 `1`。采集更新已同步到 `Full_Featured_Edition`、`SDK_Package` 和 `HNXS` 的 v0.2.0 交付包。各项目使用自己的 PLC 报文，本仓库使用下文的 498 字节协议。
+
+- 按 `SystemConfig.toml` 的方向分组采集，当前配置为左侧 1～3 号、右侧 4～6 号、左上 7 号、右上 8 号、底部 9 号。
+- 底部激光每轮采集一次。同一原点按 `combined_*` 滤波并输出 `down`，独立原点在同一个底部坐标系下使用 `left_down_*`、`right_down_*` 两组窗口输出左右底。
+- 实时逐帧按方向分别建帧和入队。左右底共用覆盖两组滤波窗口的 X 轴分层范围，建帧、清空与补帧的层数一致。TXT 回放兼容左右底文件和旧 `down_` 文件。
+- 采集进程按激光 ID 汇总近距离点数。PLC 通信进程以 `radius_num` 判断遮挡，设备故障和断连优先，并通过 `LidarList` 发出各台点数。
 
 面向项目开发人员、不依赖内部docs/tools/tests的交付指南见 [README_DEVELOPER.md](README_DEVELOPER.md)。使用 `python tools/package_sdk.py --developer --minimal-stub` 生成含该指南及上层所用接口精简声明的开发交付包；包内指南文件名为README.md。
 
@@ -14,7 +21,6 @@
 
 文件哈希清单以ZIP同名的`.manifest.json`保存在内部输出目录，校验时使用，不放入交付ZIP，开发人员无需该文件。
 
-当前环境补充：重新编译成功后的新pyd曾被本机应用控制策略阻止加载，因此默认重编流程尚未获得完整成功验收；脚本会报错，不会输出成功记录。不要停用系统防护绕过。仅开放代码/文档变化且私有实现未变时，可使用下述显式复用方式；此路径已完整验收。
 
 若仅更新开放代码/配置/README，且确定私有代码与版本都未变化，可显式执行 `py -3.11 tools/release_sdk.py --reuse-binary`，复用output/sdk-full中的原二进制。私有代码或SDK版本改变时必须使用默认重编路径，禁止复用旧二进制。
 
@@ -39,7 +45,7 @@ python main.py
 | 编译私有SDK为扩展（仅内部维护） | `python tools/build_sdk.py` |
 | 全量自动测试 | `python -m unittest discover -s tests -v` |
 | 点云保存专项测试 | `python tests/run_saving_tests.py` |
-| 代码规范检查，需安装 flake8 | `python -m flake8` |
+| 代码规范检查，需安装 flake8 | `python -m flake8 --config=.flake8` |
 
 源码启动会先定位项目根目录，再加载 `model/tomls`。冻结应用使用可执行文件所在目录。文件位置和工作目录的处理位于 `model/runtime/app_bootstrap.py`。
 
@@ -63,7 +69,7 @@ DATA_NAME = None
 
 三种方式均等待人工点击界面启动按钮；方式 3 需点击“导入 TXT 点云”，启动软件不会自动导入。
 
-方式 1、3 使用 `DATA_PATH` 和 `DATA_NAME`。方式 1 的目录回放中，`DATA_NAME=None` 时按自然文件名顺序处理数据集；指定名称时只处理对应数据集。同原点与独立原点的组织规则沿用 `ReadDataConfig.toml`，独立原点数据使用 `left_`、`right_` 等方向前缀。
+方式 1、3 使用 `DATA_PATH` 和 `DATA_NAME`。方式 1 的目录回放中，`DATA_NAME=None` 时按自然文件名顺序处理数据集；指定名称时只处理对应数据集。同一原点回放用 `combined_` 点云给各方向建帧，独立原点回放读取 `left_`、`right_`、`left_upper_`、`right_upper_`、`left_down_` 和 `right_down_`。独立原点缺少某一路底部文件时，可用旧 `down_` 文件按该路窗口滤出数据。
 
 采集策略由 `model/tomls/ModeConfig.toml` 的整数配置选择，修改后重启：
 
@@ -150,8 +156,8 @@ view/qt/                             # Qt 界面、授权和 OpenGL 点云视图
 | --- | --- |
 | `control_queue` | 界面控制、设备开关和配置更新发送给 PLC 进程 |
 | `pulse_queue` | PLC 脉冲、FIFO 和链条运动状态发给采数/回放进程 |
-| `raw_data_queue` | 逐帧结果或完整工件点云，消费者由策略决定 |
-| `machine_data_queue` | 策略 2 的处理结果发给 PLC 进程 |
+| `raw_data_queue` | 逐帧结果、完整工件点云或激光反馈，消费者由策略决定 |
+| `machine_data_queue` | 策略 2 将处理结果和激光遮挡点数传给 PLC 通信进程 |
 | `viz_queue` | 点云和框体预览；容量为 2，界面端合并读取最新预览 |
 | `ui_status_queue` | 设备通讯状态、链速、软件使能位与任务摘要 |
 | `log_queue` | 子进程 print/stderr 收集；最近事件仅显示 print |
@@ -185,7 +191,7 @@ view/qt/                             # Qt 界面、授权和 OpenGL 点云视图
 | 文件 | 作用 |
 | --- | --- |
 | `ModeConfig.toml` | `strategy_name`、运行工艺模式及密码配置 |
-| `SystemConfig.toml` | 左/右及上侧激光分组 |
+| `SystemConfig.toml` | 左侧、右侧、左上、右上和底部激光分组 |
 | `LidarConfig.toml` | 激光地址、安装方向、扫描角及坐标偏移 |
 | `PlcConfig.toml` | PLC 网络与连接参数 |
 | `ReadDataConfig.toml` | 点云过滤、原点、脉冲换算、FIFO、超时和保存参数 |
@@ -195,28 +201,33 @@ view/qt/                             # Qt 界面、授权和 OpenGL 点云视图
 | `MachineConfig3.toml` | 策略 3 的设备参数 |
 | `SprayConfig.toml` | 运动容差和喷涂参数范围 |
 
-`translate_data_origin=1` 使用同原点，`2` 使用独立原点。`pulse_to_mm` 表示每毫米脉冲数。链条实际速度来自报文 `ChainSpeed`；配置 `lidar_scan_speed` 是扫描/回零速度配置，两者不能混用。
+`translate_data_origin=1` 使用同一原点。实时逐帧各方向在统一坐标系下按 `combined_*` 滤波，仍分别建帧。`translate_data_origin=2` 使用独立原点。底部激光由 `down_lidar_ids` 指定，只配置一个物理 ID，两路输出共用底部坐标系。左右窗口重叠时，同一点可进入两路。
+
+`radius_threshold` 定义近距离点的半径上限，只统计 `0 < radius < radius_threshold` 的点。任一台激光的点数严格大于 `radius_num` 时判为遮挡。`down_scan_points_threshold` 用于判断底部扫描是否有效。
+
+`pulse_to_mm` 表示每毫米脉冲数。链条实际速度来自报文 `ChainSpeed`，`lidar_scan_speed` 控制扫描和回零速度。
 
 策略 1 的 SN 0～2 对应左侧内外顶、内外底、二维；SN 3～5 对应右侧三台设备。显示哪些参数由 `view/qt/MachineConfigSchema.py` 决定，保存沿用配置合并和参数范围校验，不删除未显示的配置项。
 
 ## PLC 报文字段
 
-报文源码为 [MovingFrameData.py](model/MovingFrameData.py)，通用序列化框架由SDK公开导出 `PlcFrame` 及字段标记。当前使用大端序，20组轴，每组 `Pos/Speed/Status` 均为Int16。报文和协议常量保持开放，可按项目修改。
+报文源码为 [MovingFrameData.py](model/MovingFrameData.py)。发送和接收均为 **498 字节**载荷，采用大端序。帧头和帧尾分别为四字节 `02` 和四字节 `03`。表中偏移从载荷第 0 字节开始。
 
 发送字段顺序：
 
 | 字段 | 类型 | 字节偏移 | 用途 |
 | --- | --- | --- | --- |
-| `Operate` | Int32 | 0 | bit0 总使能，bit1～6 左侧内外顶/内外底/二维、右侧内外顶/内外底/二维 |
-| `Gun_cont1` | Int32 | 4 | 保留枪控字 |
-| `Gun_cont2` | Int16 | 8 | 保留枪控字 |
-| `HeartBeat` | Int16 | 10 | 心跳 |
-| `Control` | Int16 | 12 | bit0、bit1 固定为 0；bit2 复用原队列有数据判定（按帧检查非零坐标、完整工件检查工件、连续模式检查工位占用），其余位为 0；实际发送值为 0 或 4 |
-| `AxisList` | 20 × AxisData | 14 | 轴命令 |
+| `Operate` | Int32 | 0 | bit0 总使能，bit1～8 为设备运动使能，bit15 为各轴清理模式 |
+| `ChainControl` | Int16 | 4 | bit0 链条控制权，bit1 链条运行，bit2 链条正转 |
+| `ChainSpeed` | Int16 | 6 | 链条速度 |
+| `HeartBeat` | Int16 | 8 | 心跳 |
+| `Status` | Int16 | 10 | bit0 表示粉房有工件数据 |
+| `LidarList` | 9 × Int16 | 12 | 每台激光的 `OcclPointCount` |
+| `AxisList` | 78 × AxisData | 30 | 每轴依次为 `Pos`、`Speed`、`Status`，各为 Int16 |
 
-接收字段顺序为 `ChainPulse(Int32)`、`ChainSpeed(Int32)`、`HeartBeat(Int16)`、`Status(Int16)`、`Operate(Int16)`、`AxisList[20]`。接收 `Operate` 与发送 `Operate` 是各自报文字段，不能只按名称推断用途。
+接收字段依次为 `ChainPulse(Int32, 0)`、`ChainSpeed(Int16, 4)`、`HeartBeat(Int16, 6)`、`Status(Int16, 8)`、`Operate(Int16, 10)`、`LidarList(12)` 和 `AxisList(30)`。括号中的数字为字节偏移。接收 `Status` 的 bit0 表示伺服正常，bit1 表示 PC 自动模式，接收 `Operate` 为保留字段。
 
-当前公开源码的发送与接收字段均序列化为134字节，与原 `FRAME_SIZE` 一致；本次仅按已验证源码修正文档表格，不修改报文实现。帧头、帧尾分别为四字节 `02` 和四字节 `03`。修改字段后同步核对字段类型、顺序、序列化长度及PLC端定义。
+发送端 `LidarList` 的第 1～9 槽对应激光 ID 1～9，未配置的槽为 0。采样失败时保留该槽最近一次有效点数，并在 PC 侧另行处理故障；写入有符号 Int16 字段时，上限为 32767。当前轴映射使用 `AxisList` 中的前 20 个槽，字段容量为 78 轴。
 
 ## 私有模块构建与团队交付
 
@@ -245,7 +256,7 @@ acquisition_sdk/_internal/pointcloud   # 5，包含 PointsFileUtil
 
 ## 检查与已知事项
 
-flake8 使用仓库 [.flake8](.flake8)：最大行长 180、最大复杂度 20；业务源码和测试参与检查，构建缓存、第三方依赖与生成产物排除。单行不超过 180 字符时尽量保持单行。类型检查应使用项目实际 Python 环境。
+代码规范见 [AGENTS.md](AGENTS.md) 和 [.flake8](.flake8)。满足行长及其他检查规则的语句保持单行。类型检查使用项目实际 Python 环境。
 
 本项目使用 20 个喷涂轴：左内外顶 0–3、左内外底 4–7、左二维 8–9；右内外顶 10–13、右内外底 14–17、右二维 18–19。四轴顺序为 Y1/X1/Y2/X2，二维顺序为 Y/X。内外顶/底目前只执行安全回位，不执行尚未实现的自动喷涂路径。
 
