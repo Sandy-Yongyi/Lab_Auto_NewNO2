@@ -50,7 +50,8 @@ class MotionFrameByFramePlanning:
         if not lidar_interlock and self._has_machine_type(proc.machine_config, "out_lift"):
             self._handle_out_lift(proc, moving_frame)
 
-        clean_mode_enabled, clean_mode_ready = self._resolve_clean_mode_state(proc, force_disable_all)
+        has_frame_data = self.cleaning_planner.has_any_frame_data(proc.frame_queue_manager)
+        clean_mode_enabled, clean_mode_ready = self._resolve_clean_mode_state(proc, force_disable_all, has_frame_data)
         clean_mode_just_closed = self._is_clean_mode_just_closed(proc, clean_mode_enabled)
         if clean_mode_enabled and clean_mode_ready:
             stop_chain = True
@@ -79,7 +80,7 @@ class MotionFrameByFramePlanning:
         moving_frame.AxisList = axis_list
         moving_frame.Operate = final_operate(requested_operate(proc), enable_value)
         moving_frame.HeartBeat = proc.plc_data.HeartBeat
-        moving_frame.Status = int(self.cleaning_planner.has_any_frame_data(proc.frame_queue_manager))
+        moving_frame.Status = int(has_frame_data)
         return moving_frame
 
     def _build_lidar_fault_return(self, proc, axis_list, servo_alarm):
@@ -258,9 +259,9 @@ class MotionFrameByFramePlanning:
 
         return enable_value
 
-    def _resolve_clean_mode_state(self, proc, force_disable_all):
+    def _resolve_clean_mode_state(self, proc, force_disable_all, has_frame_data):
         clean_mode_enabled = (not force_disable_all) and self.cleaning_planner.is_clean_mode_enabled(requested_operate(proc))
-        clean_mode_ready = clean_mode_enabled and not self.cleaning_planner.has_any_frame_data(proc.frame_queue_manager)
+        clean_mode_ready = clean_mode_enabled and not has_frame_data
         if clean_mode_enabled and not clean_mode_ready:
             self.cleaning_planner.log_clean_mode_blocked("当前按帧队列中仍有点云，请关闭清理模式")
         return clean_mode_enabled, clean_mode_ready

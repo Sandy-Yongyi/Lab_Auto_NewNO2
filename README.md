@@ -4,7 +4,10 @@
 
 ## 当前版本与采集更新
 
-本仓库源码中的 `acquisition_sdk.__version__` 为 `0.1.2`，`SDK_API_VERSION` 为 `1`。采集更新已同步到 `Full_Featured_Edition`、`SDK_Package` 和 `HNXS` 的 v0.2.0 交付包。各项目使用自己的 PLC 报文，本仓库使用下文的 498 字节协议。
+本仓库源码中的 `acquisition_sdk.__version__` 为 `0.2.1`，`SDK_API_VERSION` 为 `1`。各项目使用自己的 PLC 报文，本仓库使用下文的 498 字节协议。
+
+- v0.2.1 增加 `[queue_limits]` 队列容量配置，修复 TXT 回放的首帧、重连、空帧合并及位置对齐，并防止实时逐帧采集留存旧 FIFO 的点云。
+- 保留完整 PLC 轴状态日志及现有轮转。可用 `tools/monitor_runtime.py` 离线查看使用方法，并在现场采集运行进程的内存报告。设备长跑仍待现场验证。
 
 - 按 `SystemConfig.toml` 的方向分组采集，当前配置为左侧 1～3 号、右侧 4～6 号、左上 7 号、右上 8 号、底部 9 号。
 - 底部激光每轮采集一次。同一原点按 `combined_*` 滤波并输出 `down`，独立原点在同一个底部坐标系下使用 `left_down_*`、`right_down_*` 两组窗口输出左右底。

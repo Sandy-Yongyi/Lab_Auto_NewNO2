@@ -2,6 +2,12 @@
 
 本文随开发交付包提供，可独立阅读。底层采集和处理以 `acquisition_sdk` 二进制库交付，项目控制、界面、报文、运动规划及分枪规则提供 Python 源码。SDK版本通过 `acquisition_sdk.__version__` 查询，Python接口版本通过 `acquisition_sdk.SDK_API_VERSION` 查询。
 
+## SDK v0.2.1（2026-11-27）
+
+- 将 `ReadDataConfig.toml` 的 `[queue_limits]` 合并到现场配置。各项数值为待处理包数上限，重启后生效。实时采集队列满时进入故障保护，TXT 回放保留最新的有限帧。
+- 修复 TXT 首帧与重连对齐、连续空帧处理和实时采集的旧 FIFO 缓存。升级时成对更新 SDK 二进制、类型声明和开放控制代码，保留现场 PLC 报文、脉冲比例及完整轴状态日志。
+- `SDK_API_VERSION` 保持 `1`。离线验收不连接现场设备，长时间运行的内存稳定性仍需现场验证。
+
 ## 1. 收到哪些文件
 
 ```text

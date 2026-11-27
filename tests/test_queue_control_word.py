@@ -1,5 +1,6 @@
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 
@@ -46,6 +47,18 @@ class QueueControlWordTests(unittest.TestCase):
                          {"raw_data_timeout_active": True}, {"mode_config": {"spray_mode": 1}}, {"device_enable_mask": 32769}):
             with self.subTest(override=override):
                 self.assertEqual(1, self.build(MotionFrameByFramePlanning(), stacks, **override).Status)
+
+    def test_cleaning_and_workpiece_status_share_one_queue_check(self):
+        for occupied in (False, True):
+            with self.subTest(occupied=occupied):
+                planner = MotionFrameByFramePlanning()
+                with patch.object(planner.cleaning_planner, "has_any_frame_data", return_value=occupied) as occupancy, \
+                        patch.object(planner.cleaning_planner, "log_clean_mode_blocked"), \
+                        patch.object(planner, "_build_clean_mode_enable_and_axes", return_value=0) as build_cleaning:
+                    frame = self.build(planner, plc_data=ReceiveMovingFrameData(Status=1, Operate=-32768))
+                occupancy.assert_called_once()
+                self.assertIs(not occupied, build_cleaning.call_args.args[1])
+                self.assertEqual(int(occupied), frame.Status)
 
     def test_complete_workpiece_scans_all_device_queues_and_ignores_metadata(self):
         planner = MotionCompleteWorkpiecePlanning()
