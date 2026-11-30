@@ -4,7 +4,7 @@ from unittest.mock import Mock, call, patch
 
 from acquisition_sdk._internal.plc.PlcCommon import BasePlc
 from control.PlcCommunicationProcess import PlcCommunicationProcess
-from model.MovingFrameData import END, START, ReadCommon, ReceiveMovingFrameData, SendMovingFrameData
+from model.MovingFrameData import END, START, ReceiveMovingFrameData, SendMovingFrameData
 
 
 class PlcReconnectTests(unittest.TestCase):
@@ -27,7 +27,7 @@ class PlcReconnectTests(unittest.TestCase):
         reconnected.sendall.side_effect = sent.append
 
         def receive_feedback(_size):
-            if sent != [self.initial_frame, ReadCommon]:
+            if sent != [self.initial_frame]:
                 raise TimeoutError("PLC is waiting for the initial frame")
             return START + ReceiveMovingFrameData(ChainPulse=42).to_bytes() + END
 
@@ -52,3 +52,27 @@ class PlcReconnectTests(unittest.TestCase):
         failed.close.assert_called_once_with()
         reconnected.sendall.assert_called_once_with(self.initial_frame)
         self.assertTrue(self.process.plc_connected)
+
+    def test_frame_driven_feedback_reads_without_sending_a_request(self):
+        process = self.process
+        process.simulation_mode = False
+        process._update_chain_status = Mock()
+        outgoing = SendMovingFrameData(HeartBeat=15)
+        responses = Queue()
+        socket = Mock()
+
+        def send_feedback_for_frame(message):
+            self.assertEqual(SendMovingFrameData.FRAME_SIZE + len(START) + len(END), len(message))
+            frame, _ = SendMovingFrameData.from_bytes(message[len(START):-len(END)])
+            responses.put(START + ReceiveMovingFrameData(ChainPulse=frame.HeartBeat).to_bytes() + END)
+
+        socket.sendall.side_effect = send_feedback_for_frame
+        socket.recv.side_effect = lambda size: responses.get_nowait()
+        with patch("acquisition_sdk._internal.plc.PlcCommon.socket.socket", return_value=socket):
+            self.assertTrue(process._connect_plc(process.plc))
+            self.assertTrue(process._update_plc_data())
+            self.assertEqual(0, process.plc_data.ChainPulse)
+            process.plc.send_frame(outgoing)
+            self.assertTrue(process._update_plc_data())
+            self.assertEqual(15, process.plc_data.ChainPulse)
+        self.assertEqual([call(self.initial_frame), call(START + outgoing.to_bytes() + END)], socket.sendall.call_args_list)

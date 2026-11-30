@@ -66,4 +66,3 @@ class ReceiveMovingFrameData(PlcFrame):
 
 START = bytes([2, 2, 2, 2])
 END = bytes([3, 3, 3, 3])
-ReadCommon = b'\x02\x02\x02\x02\x01\x03\x03\x03\x03'

@@ -158,7 +158,7 @@ class TxtReplaySequenceTests(unittest.TestCase):
         self.assertIn("缺少 2 格", plc.txt_replay_fault)
 
     def test_plc_does_not_shift_its_stack_again_when_replay_frame_arrives_late(self):
-        from acquisition_sdk._internal.formats.frame_by_frame.AxisFrameDataFormat import AxisFrameData
+        from acquisition_sdk import AxisFrameData, FrameAxisData, FrameQueueManager
         from control.PlcCommunicationProcess import PlcCommunicationProcess
         pending = queue.Queue()
         plc = PlcCommunicationProcess(pending, queue.Queue(), queue.Queue())
@@ -166,9 +166,12 @@ class TxtReplaySequenceTests(unittest.TestCase):
         plc.max_fifo = 1000
         plc.plc_data = SimpleNamespace(ChainCountCM=329)
         earlier_frame = AxisFrameData([])
-        replay_frame = AxisFrameData([])
-        stack = [None, None, None, None, earlier_frame]
-        plc.frame_queue_manager = SimpleNamespace(active_directions=("left",), frame_stack={"left": stack})
+        replay_frame = AxisFrameData([FrameAxisData(1, 0, 0)])
+        manager = FrameQueueManager("model/tomls/SystemConfig.toml", stack_size=5, y_min=0, y_max=20, x_min=0, x_max=20)
+        manager.replace_frame_range("left", 0, None, repeat_count=5)
+        manager.replace_frame_range("left", 4, earlier_frame)
+        plc.frame_queue_manager = manager
+        stack = manager.frame_stack["left"]
         plc.last_synced_chain_fifo = 329
         plc.txt_replay_applied_fifo = 325
         pending.put({"fifo": 328, "repeat_count": 1, "plc_generation": 0, "left": replay_frame})
@@ -176,6 +179,7 @@ class TxtReplaySequenceTests(unittest.TestCase):
             plc._process_frame_data()
         self.assertEqual([None, replay_frame, None, None, earlier_frame], stack)
         self.assertIs(replay_frame, stack[1])
+        self.assertTrue(manager.has_any_frame_data())
 
     def test_watchdog_replay_floor_only_moves_when_the_stack_is_cleared(self):
         from control.PlcCommunicationProcess import PlcCommunicationProcess

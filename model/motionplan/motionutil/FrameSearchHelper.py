@@ -72,7 +72,7 @@ class FrameSearchHelper:
         h_axis = getattr(row, "H_Axis", 0)
         v_max = getattr(row, "V_Axis_Max", 0)
         v_min = getattr(row, "V_Axis_Min", 0)
-        return not (int(h_axis or 0) == 0 and int(v_max or 0) == 0 and int(v_min or 0) == 0)
+        return bool(int(h_axis or 0) or int(v_max or 0) or int(v_min or 0))
 
     def frame_has_data(self, frame):
         if frame is None or not getattr(frame, "FrameData", None):

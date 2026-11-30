@@ -25,7 +25,10 @@ class MotionCleaningPlanning:
         return False
 
     def has_any_frame_data(self, frame_queue_manager) -> bool:
-        """扫描按帧模式全部方向队列，任一行存在非零坐标即表示仍有点云。"""
+        """查询逐帧队列的非空状态，兼容较旧的 SDK。"""
+        occupancy = getattr(type(frame_queue_manager), "has_any_frame_data", None)
+        if occupancy is not None:
+            return occupancy(frame_queue_manager)
         frame_stack = getattr(frame_queue_manager, "frame_stack", {}) or {}
         for frames in frame_stack.values():
             for frame in frames or []:

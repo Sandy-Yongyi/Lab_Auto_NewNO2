@@ -4,6 +4,7 @@ from model.utils.LoggerUtil import logger
 from model.utils.StrategyUtil import is_complete_workpiece_mode, is_continuous_bidirectional_mode, validate_strategy_name
 from model.utils.TomlLoader import TomlLoader
 from model.utils.LidarDirectionUtil import SPLIT_BOTTOM_DIRECTIONS, X_AXIS_DIRECTIONS, get_active_directions, get_point_cloud_directions, get_split_bottom_x_grid
+from model.motionplan.motionutil.FrameSearchHelper import FrameSearchHelper
 from acquisition_sdk._internal.formats.frame_by_frame.AxisFrameDataFormat import AxisFrameData, AxisData
 
 
@@ -16,6 +17,7 @@ class FrameQueueManager:
             - 每个方向一个固定长度 FIFO 队列
             - left / right 按 Y 轴范围初始化全零帧
             - left_upper / right_upper / down 按 X 轴范围初始化全零帧
+            - 入队后的帧供只读查询，改写槽位使用 push_frame、replace_frame_range 或 clear
         - complete_workpiece:
             - 根据 machine_config 的安装方向动态创建方向队列
             - 每个方向下按设备 sn 建立固定长度的工件队列，初始值为 None
@@ -40,6 +42,9 @@ class FrameQueueManager:
         self.machine_config = machine_config or {}
         self.read_data_config = read_data_config or {}
         self.frame_stack: Dict[str, List[Any]] = {}
+        self._occupied_slots: dict[str, list[bool]] = {}
+        self._occupied_counts: dict[str, int] = {}
+        self._frame_search_helper = FrameSearchHelper()
         self.queues: Dict[str, Dict[int, List[Any]]] = {}
         self.active_directions = ()
         self._initialize_stacks()
@@ -143,7 +148,7 @@ class FrameQueueManager:
         ))
 
         for direction in self.active_directions:
-            self.frame_stack[direction] = self._create_empty_stack(direction)
+            self._reset_frame_stack(direction)
 
         if not self.frame_stack:
             logger.warning("SystemConfig.toml has no lidar directions; no stacks created.")
@@ -170,6 +175,15 @@ class FrameQueueManager:
     def _create_empty_stack(self, direction: str) -> List[AxisFrameData]:
         """生成一个 stack_size 长度的空 AxisFrameData 队列"""
         return [self.create_empty_frame_for_direction(direction) for _ in range(self.stack_size)]
+
+    def _reset_frame_stack(self, direction: str) -> None:
+        self.frame_stack[direction] = self._create_empty_stack(direction)
+        self._occupied_slots[direction] = [False] * self.stack_size
+        self._occupied_counts[direction] = 0
+
+    def has_any_frame_data(self) -> bool:
+        """检查逐帧队列中是否有任意非零坐标帧。"""
+        return any(self._occupied_counts.values())
 
     def create_empty_frame_for_direction(self, direction: str) -> AxisFrameData:
         if direction in SPLIT_BOTTOM_DIRECTIONS:
@@ -216,14 +230,35 @@ class FrameQueueManager:
             logger.error(f"push_frame failed: direction '{direction}' not initialized.")
             return
 
-        if repeat_count <= 0:
-            return
-
         stack = self.frame_stack[direction]
         shift_count = min(int(repeat_count), self.stack_size)
+        if shift_count <= 0:
+            return
 
         # 批量前插当前帧，再截断尾部，避免逐帧循环右移
-        self.frame_stack[direction] = [frame_data] * shift_count + stack[: self.stack_size - shift_count]
+        keep = self.stack_size - shift_count
+        occupancy = self._occupied_slots.get(direction)
+        if occupancy is not None:
+            occupied = self._frame_search_helper.frame_has_data(frame_data)
+            self._occupied_counts[direction] += int(occupied) * shift_count - sum(occupancy[keep:])
+            self._occupied_slots[direction] = [occupied] * shift_count + occupancy[:keep]
+        self.frame_stack[direction] = [frame_data] * shift_count + stack[:keep]
+
+    def replace_frame_range(self, direction: str, offset: int, frame_data: Any, repeat_count: int = 1) -> bool:
+        """按槽位覆盖逐帧数据并更新非空计数，槽位保持原位置。"""
+        if direction not in self._occupied_slots or offset < 0:
+            return False
+        stack = self.frame_stack[direction]
+        end = min(offset + int(repeat_count), len(stack))
+        if end <= offset:
+            return False
+        slots = self._occupied_slots[direction]
+        occupied = self._frame_search_helper.frame_has_data(frame_data)
+        count = end - offset
+        self._occupied_counts[direction] += int(occupied) * count - sum(slots[offset:end])
+        slots[offset:end] = [occupied] * count
+        stack[offset:end] = [frame_data] * count
+        return True
 
     def push_workpiece(self, direction: str, sn: int, data: Any) -> tuple[bool, int | None, bool]:
         """
@@ -304,7 +339,7 @@ class FrameQueueManager:
             return
 
         if direction in self.frame_stack:
-            self.frame_stack[direction] = self._create_empty_stack(direction)
+            self._reset_frame_stack(direction)
 
     def clear_workpieces(self, direction: str):
         """清空 complete_workpiece 模式的某个方向工件队列。"""

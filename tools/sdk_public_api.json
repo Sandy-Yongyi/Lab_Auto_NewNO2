@@ -62,9 +62,11 @@
       "continuous_slot_empty",
       "create_empty_frame_x",
       "create_empty_frame_y",
+      "has_any_frame_data",
       "push_frame",
       "push_workpiece",
       "put_continuous_workpiece",
+      "replace_frame_range",
       "shift_queue",
       "update_continuous_stations"
     ],

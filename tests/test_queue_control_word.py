@@ -6,6 +6,7 @@ import numpy as np
 
 from acquisition_sdk._internal.formats.complete_workpiece.BlockDataFormat import BlockData, OutsideData
 from acquisition_sdk._internal.formats.frame_by_frame.AxisFrameDataFormat import AxisData as CloudRow, AxisFrameData
+from acquisition_sdk import FrameQueueManager
 from model.MovingFrameData import ReceiveMovingFrameData, SendMovingFrameData
 from model.motionplan.MotionCompleteWorkpiecePlanning import MotionCompleteWorkpiecePlanning
 from model.motionplan.MotionContinuousBidirectionalPlanning import MotionContinuousBidirectionalPlanning
@@ -59,6 +60,50 @@ class QueueControlWordTests(unittest.TestCase):
                 occupancy.assert_called_once()
                 self.assertIs(not occupied, build_cleaning.call_args.args[1])
                 self.assertEqual(int(occupied), frame.Status)
+
+    def test_frame_occupancy_tracks_insertion_eviction_overwrite_and_clear(self):
+        manager = FrameQueueManager("model/tomls/SystemConfig.toml", stack_size=3, y_min=0, y_max=20, x_min=0, x_max=20)
+        empty = AxisFrameData([CloudRow(0, 0, 0)])
+        occupied = AxisFrameData([CloudRow(0, 0, -1)])
+        self.assertFalse(manager.has_any_frame_data())
+        manager.push_frame("left", occupied, repeat_count=2)
+        manager.push_frame("left", empty, repeat_count=2)
+        self.assertTrue(manager.has_any_frame_data())
+        manager.push_frame("left", empty)
+        self.assertFalse(manager.has_any_frame_data())
+        self.assertTrue(manager.replace_frame_range("right", 1, occupied, repeat_count=8))
+        manager.clear("left")
+        self.assertTrue(manager.has_any_frame_data())
+        self.assertFalse(manager.replace_frame_range("right", 3, empty))
+        self.assertTrue(manager.replace_frame_range("right", 1, empty, repeat_count=2))
+        self.assertFalse(manager.has_any_frame_data())
+        manager.push_frame("right", occupied, repeat_count=8)
+        manager.clear("right")
+        self.assertFalse(manager.has_any_frame_data())
+
+    def test_moving_frame_reads_maintained_occupancy_without_scanning_rows(self):
+        manager = FrameQueueManager("model/tomls/SystemConfig.toml", stack_size=3, y_min=0, y_max=20, x_min=0, x_max=20)
+        planner = MotionFrameByFramePlanning()
+        with patch.object(planner.cleaning_planner.frame_search_helper, "frame_has_data", side_effect=AssertionError("unexpected full scan")):
+            self.assertEqual(0, self.build(planner, frame_queue_manager=manager).Status)
+            manager.push_frame("left", AxisFrameData([CloudRow(4, 0, 0)]))
+            self.assertEqual(1, self.build(planner, frame_queue_manager=manager).Status)
+
+    def test_plc_cycle_sends_one_planned_motion_frame(self):
+        from queue import Queue
+        from control.PlcCommunicationProcess import PlcCommunicationProcess
+
+        proc = PlcCommunicationProcess(Queue(), Queue(), Queue())
+        proc.simulation_mode = False
+        proc.plc = SimpleNamespace(send_frame=None)
+        frame = SendMovingFrameData(Status=1)
+        with patch("control.PlcCommunicationProcess.time.sleep", side_effect=[None, SystemExit]), \
+                patch("control.PlcCommunicationProcess.check_and_rotate_log"), patch.object(proc, "_update_plc_data", return_value=True), \
+                patch.object(proc, "_process_pending_scan_data"), patch.object(proc, "_update_enable_value"), \
+                patch.object(proc, "_axis_to_moving_frame", return_value=frame), patch.object(proc.plc, "send_frame") as send:
+            with self.assertRaises(SystemExit):
+                proc._run_main_loop()
+        send.assert_called_once_with(frame)
 
     def test_complete_workpiece_scans_all_device_queues_and_ignores_metadata(self):
         planner = MotionCompleteWorkpiecePlanning()

@@ -1,4 +1,4 @@
-from model.MovingFrameData import START, END, ReadCommon
+from model.MovingFrameData import START, END
 import os
 import socket
 import time
@@ -9,8 +9,6 @@ from typing import Dict, Optional
 from model.MovingFrameData import ReceiveMovingFrameData
 from model.utils.TomlLoader import TomlLoader
 from model.utils.LoggerUtil import logger
-
-
 
 
 class BasePlc:
@@ -87,9 +85,6 @@ class BasePlc:
         deadline = time.monotonic() + total_timeout
         previous_timeout = active_socket.gettimeout()
         try:
-            if connection_type == "tcp":
-                active_socket.sendall(ReadCommon)
-
             while True:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -117,7 +112,7 @@ class BasePlc:
 
     def scan(self, connection_type="tcp", **kwargs):
         """
-        接收并解析PLC数据帧
+        接收并解析PLC数据帧。TCP调用方先发送完整帧，再调用此方法读取反馈。
         Args:
             connection_type: 连接类型 'tcp' 或 'udp'
             **kwargs: 动态列表长度覆盖, 如 AllLidarData_count=6
@@ -196,6 +191,7 @@ if __name__ == "__main__":
     logger.info(f"Entering PLC send/receive loop, interval={send_interval}s")
 
     try:
+        plc.send_frame(SendMovingFrameData())
         while True:
             receive_frame = plc.scan(connection_type="tcp")
             logger.info(
