@@ -1,4 +1,4 @@
-"""PyQt6 presentation layer for the industrial control center."""
+"""PySide6 presentation layer for the industrial control center."""
 
 from view.qt.main_window import IndustrialMainWindow
 

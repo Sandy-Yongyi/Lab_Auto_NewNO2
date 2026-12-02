@@ -40,7 +40,7 @@ class DeveloperModesTests(unittest.TestCase):
         return str(config)
 
     def test_view_mode_loads_real_txt_into_qt_scene_without_device_or_save_workers(self):
-        from PyQt6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication
         from model.runtime.qt_main import build_controller
         from view.qt.pages import RealtimeControlPage
         qt_app = QApplication.instance() or QApplication([])
@@ -265,7 +265,7 @@ class DeveloperModesTests(unittest.TestCase):
         self.assertIsNone(args.data_path)
 
     def test_view_window_uses_import_controls_and_readonly_configuration(self):
-        from PyQt6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication
         from model.runtime.qt_main import build_controller
         from view.qt.main_window import IndustrialMainWindow
         qt_app = QApplication.instance() or QApplication([])
@@ -288,8 +288,8 @@ class DeveloperModesTests(unittest.TestCase):
             with self.subTest(control_type=control_type), \
                     patch("sys.argv", arguments), \
                     patch("model.runtime.qt_main.build_controller"), \
-                    patch("PyQt6.QtWidgets.QApplication") as application, \
-                    patch("PyQt6.QtCore.QTimer") as timer, \
+                    patch("PySide6.QtWidgets.QApplication") as application, \
+                    patch("PySide6.QtCore.QTimer") as timer, \
                     patch("view.qt.QtUiBridge.QtUiBridge"), \
                     patch("view.qt.main_window.IndustrialMainWindow") as window:
                 application.instance.return_value.exec.return_value = 17

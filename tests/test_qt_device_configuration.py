@@ -24,8 +24,8 @@ class DeviceConfigurationTests(unittest.TestCase):
         self.assertIn("#ffffff", page.save_result.styleSheet())
 
     def test_parameter_inputs_resize_without_horizontal_scroll(self):
-        from PyQt6.QtCore import Qt
-        from PyQt6.QtWidgets import QLabel
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QLabel
         from view.qt.pages import DeviceConfigurationPage
         from view.qt.theme import build_industrial_stylesheet
         page = DeviceConfigurationPage(SimpleNamespace(strategy_name="frame_by_frame"))
@@ -52,7 +52,7 @@ class DeviceConfigurationTests(unittest.TestCase):
     def test_strategy_one_buttons_match_control_names_and_read_machineconfig_one(self):
         from view.qt.pages import DeviceConfigurationPage, DeviceControlPage
         from model.utils.MachineConfiguration import _get_toml_path
-        from PyQt6.QtWidgets import QComboBox
+        from PySide6.QtWidgets import QComboBox
         self.assertEqual('MachineConfig1.toml', Path(_get_toml_path('frame_by_frame')).name)
         page = DeviceConfigurationPage(SimpleNamespace(strategy_name='frame_by_frame'))
         self.assertEqual([], page.findChildren(QComboBox))
@@ -84,7 +84,7 @@ class DeviceConfigurationTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        from PyQt6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication
         cls.app = QApplication.instance() or QApplication([])
 
     def make_page(self, preview=False, password_required=False):

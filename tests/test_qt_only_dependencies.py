@@ -21,7 +21,7 @@ class QtOnlyDependencyTests(unittest.TestCase):
             tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
             for node in ast.walk(tree):
                 names = [entry.name for entry in node.names] if isinstance(node, ast.Import) else [node.module or ""] if isinstance(node, ast.ImportFrom) else []
-                if any(name.split(".")[0] in {"wx", "wxgl"} for name in names):
+                if any(name.split(".")[0] in {"wx", "wxgl", "PyQt5", "PyQt6"} for name in names):
                     offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}")
         self.assertEqual([], offenders)
 
@@ -30,18 +30,18 @@ class QtOnlyDependencyTests(unittest.TestCase):
 import importlib.abc, sys
 class BlockLegacy(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
-        if fullname.split('.')[0] in {'wx', 'wxgl'}:
+        if fullname.split('.')[0] in {'wx', 'wxgl', 'PyQt5', 'PyQt6'}:
             raise ImportError('Retired framework is unavailable')
 sys.meta_path.insert(0, BlockLegacy())
 from model.runtime.qt_main import build_controller
-from PyQt6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication
 from view.qt.main_window import IndustrialMainWindow
 app = QApplication([])
 controller = build_controller()
 window = IndustrialMainWindow(controller)
 window.apply_state(controller.build_ui_state())
 assert not controller.running
-assert 'wx' not in sys.modules
+assert not {'wx', 'wxgl', 'PyQt5', 'PyQt6'}.intersection(sys.modules)
 '''
         environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
         result = subprocess.run([sys.executable, "-B", "-c", script], cwd=ROOT, env=environment,

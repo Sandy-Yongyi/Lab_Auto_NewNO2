@@ -7,7 +7,7 @@
 在 PowerShell 中运行：
 
 ```powershell
-Set-Location -LiteralPath 'D:\Code\Full_Featured_Edition'
+Set-Location -LiteralPath 'D:\Code\Lab_Auto_NewNO2'
 $qtPython = 'C:\Users\Administrator\AppData\Local\Programs\Python\Python311\python.exe'
 & $qtPython -B main.py --check-deployment
 ```
@@ -23,7 +23,7 @@ $qtPython = 'C:\Users\Administrator\AppData\Local\Programs\Python\Python311\pyth
 ```powershell
 & $qtPython -m nuitka `
     --standalone `
-    --enable-plugins=pyqt6 `
+    --enable-plugin=pyside6 `
     --include-package=OpenGL `
     --include-data-dir=model/tomls=model/tomls `
     --nofollow-import-to=wx,wxgl `

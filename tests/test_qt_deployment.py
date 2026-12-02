@@ -111,7 +111,7 @@ main.qt_main = forbidden
 main.is_already_running = forbidden
 sys.argv = ['main.py', '--check-deployment']
 result = main.launch()
-from PyQt6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication
 assert QApplication.instance() is None
 assert 'control.PipelineRuntime' not in sys.modules
 assert 'model.utils.LoggerUtil' not in sys.modules

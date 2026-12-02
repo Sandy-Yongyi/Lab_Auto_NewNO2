@@ -1,7 +1,7 @@
-"""Shared password prompt for safety-sensitive PyQt control actions."""
+"""Shared password prompt for safety-sensitive PySide6 control actions."""
 
 from datetime import datetime
-from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout, QLabel, QLineEdit
+from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout, QLabel, QLineEdit
 from model.telemetry.UiState import LogEvent
 
 

@@ -56,7 +56,7 @@ class DeviceEnableTests(unittest.TestCase):
         self.assertEqual({'device_enable_mask': 3}, sent[-1])
 
     def test_speed_uses_live_chain_feedback_and_page_interlock(self):
-        from PyQt6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication
         from model.telemetry.UiState import UiState, DeviceState
         from view.qt.pages import RealtimeControlPage, DeviceControlPage
         qt_app = QApplication.instance() or QApplication([])

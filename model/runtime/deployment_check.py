@@ -45,7 +45,7 @@ def run_checks(root: Path) -> tuple[CheckResult, ...]:
     # Import native libraries to catch missing Python modules and DLL loaders.
     # No QApplication, controller, socket, or multiprocessing worker is created.
     for module in (
-        "PyQt6.QtCore", "PyQt6.QtWidgets", "PyQt6.QtOpenGLWidgets",
+        "PySide6.QtCore", "PySide6.QtWidgets", "PySide6.QtOpenGLWidgets",
         "OpenGL.GL", "numpy", "scipy", "open3d", "tomlkit",
     ):
         try:
@@ -55,7 +55,7 @@ def run_checks(root: Path) -> tuple[CheckResult, ...]:
         else:
             results.append(CheckResult(module, True, "模块导入成功"))
     try:
-        from PyQt6.QtCore import QLibraryInfo
+        from PySide6.QtCore import QLibraryInfo
         plugins = Path(QLibraryInfo.path(QLibraryInfo.LibraryPath.PluginsPath))
         result = check_windows_plugin(plugins) if sys.platform == "win32" else CheckResult(
             "Qt Windows 平台插件", False, "此部署检查面向 Windows")

@@ -1,4 +1,4 @@
-"""wx-free production runtime used by the PyQt6 control center.
+"""wx-free production runtime used by the PySide6 control center.
 
 It owns the same queues and worker processes as the legacy controller.  Qt
 polls this object through ``ControlCenter`` instead of using wx timers.
@@ -214,7 +214,7 @@ class PipelineRuntime:
         plc.start()
         self.plc_handler = plc
         self._register(plc, heartbeat)
-        logger.info("PyQt production pipeline started")
+        logger.info("PySide6 production pipeline started")
 
     def stop_pipeline(self) -> list[str]:
         if not self.running and not self.processes and self.save_service is None:

@@ -2,6 +2,11 @@
 
 本文随开发交付包提供，可独立阅读。底层采集和处理以 `acquisition_sdk` 二进制库交付，项目控制、界面、报文、运动规划及分枪规则提供 Python 源码。SDK版本通过 `acquisition_sdk.__version__` 查询，Python接口版本通过 `acquisition_sdk.SDK_API_VERSION` 查询。
 
+## SDK v0.2.3（2026-12-02）
+
+- 控制中心迁移到 PySide6，沿用现有布局、主题、设备操作和 OpenGL 点云视图。
+- 依据 `requirements.txt` 更新运行环境。SDK Python 接口版本仍为 `1`。
+
 ## SDK v0.2.2（2026-11-30）
 
 - 逐帧队列在入队、滑出、TXT 回填和清空时更新非空帧计数。粉房清理判断和工件状态共用查询结果，避免每轮遍历队列中的坐标。

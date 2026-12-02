@@ -9,7 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 class ObservabilityTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        from PyQt6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication
         cls.app = QApplication.instance() or QApplication([])
 
     def test_many_alarms_do_not_force_controls_outside_minimum_window_height(self):
@@ -55,7 +55,7 @@ class ObservabilityTests(unittest.TestCase):
         self.assertTrue(window.alarm_banner.isHidden())
 
     def test_log_polling_preserves_selection_and_tracks_bounded_snapshot(self):
-        from PyQt6.QtGui import QTextCursor
+        from PySide6.QtGui import QTextCursor
         from model.telemetry.UiState import LogEvent
         from view.qt.widgets import RuntimeLogView
         page = RuntimeLogView()

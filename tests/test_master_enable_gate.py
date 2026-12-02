@@ -20,7 +20,7 @@ class MasterEnableGateTests(unittest.TestCase):
 
     def test_white_hint_tracks_mode_and_waits_for_safe_return(self):
         from dataclasses import replace
-        from PyQt6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication
         from model.telemetry.UiState import UiState, DeviceState
         from view.qt.pages import DeviceControlPage
         app = QApplication.instance() or QApplication([])

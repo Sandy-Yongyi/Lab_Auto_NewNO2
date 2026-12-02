@@ -1,4 +1,4 @@
-"""UI-neutral state snapshots shared by the controller and PyQt6 views."""
+"""UI-neutral state snapshots shared by the controller and PySide6 views."""
 
 from __future__ import annotations
 

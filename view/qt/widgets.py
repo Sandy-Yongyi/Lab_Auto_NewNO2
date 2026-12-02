@@ -1,5 +1,5 @@
-from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QFrame, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QFrame, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout
 
 from view.qt import theme
 
@@ -48,7 +48,7 @@ class RuntimeLogView(QPlainTextEdit):
         self._logs = ()
 
     def apply_events(self, entries) -> None:
-        from PyQt6.QtGui import QTextCursor
+        from PySide6.QtGui import QTextCursor
 
         if entries == self._logs:
             return

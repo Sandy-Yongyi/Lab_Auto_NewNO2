@@ -10,7 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 class QtPointCloudViewTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        from PyQt6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication
 
         cls.app = QApplication.instance() or QApplication([])
 
@@ -128,7 +128,7 @@ class QtPointCloudViewTests(unittest.TestCase):
         self.assertTrue(view._repaint_timer.isActive())
 
     def test_pick_changes_rotation_center_without_moving_projected_cloud(self):
-        from PyQt6.QtCore import QPointF
+        from PySide6.QtCore import QPointF
         from view.qt.point_cloud_view import QtPointCloudView
         view = QtPointCloudView()
         view.resize(800, 600)
@@ -141,7 +141,7 @@ class QtPointCloudViewTests(unittest.TestCase):
         np.testing.assert_allclose(view.scene_center, [0, 0, 0])
 
     def test_pick_ignores_empty_space_and_hidden_cloud(self):
-        from PyQt6.QtCore import QPointF
+        from PySide6.QtCore import QPointF
         from view.qt.point_cloud_view import QtPointCloudView
         view = QtPointCloudView()
         view.resize(800, 600)
@@ -151,7 +151,7 @@ class QtPointCloudViewTests(unittest.TestCase):
         self.assertFalse(view.pick_orbit_center(QPointF(400, 300)))
 
     def test_pick_selects_front_point_when_projected_positions_overlap(self):
-        from PyQt6.QtCore import QPointF
+        from PySide6.QtCore import QPointF
         from view.qt.point_cloud_view import QtPointCloudView
         view = QtPointCloudView()
         view.resize(800, 600)
@@ -162,7 +162,7 @@ class QtPointCloudViewTests(unittest.TestCase):
 
     def test_double_click_can_pick_point_after_first_processing_chunk(self):
         from types import SimpleNamespace
-        from PyQt6.QtCore import QPointF, Qt
+        from PySide6.QtCore import QPointF, Qt
         from view.qt.point_cloud_view import QtPointCloudView
         view = QtPointCloudView()
         view.resize(800, 600)

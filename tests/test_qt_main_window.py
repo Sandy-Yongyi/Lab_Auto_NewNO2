@@ -48,7 +48,7 @@ class IndustrialMainWindowTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        from PyQt6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication
 
         cls.app = QApplication.instance() or QApplication([])
 
@@ -106,7 +106,7 @@ class IndustrialMainWindowTests(unittest.TestCase):
 
     def test_close_waits_for_safe_stop_and_then_closes(self):
         from model.telemetry.UiState import UiState
-        from PyQt6.QtGui import QCloseEvent
+        from PySide6.QtGui import QCloseEvent
         from view.qt.main_window import IndustrialMainWindow
 
         controller = FakeController()

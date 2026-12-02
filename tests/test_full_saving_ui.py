@@ -19,11 +19,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 class FullEditionUiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        from PyQt6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication
         cls.app = QApplication.instance() or QApplication([])
 
     def test_close_keeps_password_gate(self):
-        from PyQt6.QtGui import QCloseEvent
+        from PySide6.QtGui import QCloseEvent
         window = IndustrialMainWindow(SimpleNamespace())
         event = QCloseEvent()
         with patch("view.qt.main_window.authorize", return_value=False):
@@ -32,7 +32,7 @@ class FullEditionUiTests(unittest.TestCase):
         self.assertFalse(window._close_pending)
 
     def test_authorized_close_waits_for_saving_before_destroy(self):
-        from PyQt6.QtGui import QCloseEvent
+        from PySide6.QtGui import QCloseEvent
         from model.telemetry.UiState import UiState
         stopped = []
         window = IndustrialMainWindow(SimpleNamespace(stop=lambda: stopped.append(True)))

@@ -2,7 +2,7 @@
 
 The runtime object owns hardware processes.  This class owns the small,
 deterministic state machine that a UI needs: start/stop commands, periodic
-status collection, and a snapshot consumable by either wx or PyQt.
+status collection, and a snapshot consumable by either wx or PySide6.
 """
 
 from __future__ import annotations

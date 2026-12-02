@@ -59,7 +59,7 @@ class ViewResourceTests(unittest.TestCase):
     def setUpClass(cls):
         import os
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        from PyQt6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication
         cls.app = QApplication.instance() or QApplication([])
 
     def test_cleanup_makes_own_context_current_before_deleting_buffers(self):
@@ -73,7 +73,7 @@ class ViewResourceTests(unittest.TestCase):
         view._buffer_context = context
         with patch.object(view, "context", return_value=context), \
                 patch.object(view, "makeCurrent") as current, patch.object(view, "doneCurrent") as done, \
-                patch("PyQt6.QtGui.QOpenGLContext.currentContext", return_value=context):
+                patch("PySide6.QtGui.QOpenGLContext.currentContext", return_value=context):
             view.release_gl_resources()
             view.release_gl_resources()
         current.assert_called_once()

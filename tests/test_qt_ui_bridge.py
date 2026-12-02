@@ -29,7 +29,7 @@ class QtUiBridgeTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        from PyQt6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication
 
         cls.app = QApplication.instance() or QApplication([])
 

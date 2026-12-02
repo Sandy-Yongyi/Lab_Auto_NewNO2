@@ -1,10 +1,10 @@
-"""Preview the PyQt6 industrial UI with an empty scene and no hardware workers."""
+"""Preview the PySide6 industrial UI with an empty scene and no hardware workers."""
 
 from __future__ import annotations
 
 import sys
 
-from PyQt6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication
 
 from model.telemetry.UiState import DeviceState, LogEvent, TaskState, UiState
 from view.qt.QtUiBridge import QtUiBridge

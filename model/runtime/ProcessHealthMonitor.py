@@ -1,4 +1,4 @@
-"""Pure process-health checks used by both wx and PyQt control surfaces."""
+"""Pure process-health checks used by both wx and PySide6 control surfaces."""
 
 from __future__ import annotations
 

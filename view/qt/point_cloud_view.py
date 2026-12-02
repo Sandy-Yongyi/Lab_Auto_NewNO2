@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import numpy as np
-from PyQt6.QtCore import QPoint, Qt, QTimer
-from PyQt6.QtOpenGLWidgets import QOpenGLWidget
+from PySide6.QtCore import QPoint, Qt, QTimer
+from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from view.qt.box_geometry import box_geometry
 from view.qt.gl_buffers import PointBuffers
 
@@ -212,7 +212,7 @@ class QtPointCloudView(QOpenGLWidget):
         if context is None or not context.isValid() or context is not self._buffer_context:
             buffers.abandon()
             return
-        from PyQt6.QtGui import QOpenGLContext
+        from PySide6.QtGui import QOpenGLContext
         self.makeCurrent()
         try:
             if QOpenGLContext.currentContext() is context:
@@ -273,8 +273,8 @@ class QtPointCloudView(QOpenGLWidget):
         self._paint_coordinate_axes()
 
     def _paint_coordinate_axes(self) -> None:  # pragma: no cover - desktop drawing
-        from PyQt6.QtCore import QPointF
-        from PyQt6.QtGui import QColor, QPainter, QPen
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QColor, QPainter, QPen
 
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)

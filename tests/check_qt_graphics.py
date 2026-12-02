@@ -17,7 +17,7 @@ class RealGraphicsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         os.environ.setdefault("QT_QPA_PLATFORM", "windows")
-        from PyQt6.QtGui import QGuiApplication, QOpenGLContext, QOffscreenSurface
+        from PySide6.QtGui import QGuiApplication, QOpenGLContext, QOffscreenSurface
         from OpenGL import GL
         cls.app = QGuiApplication.instance() or QGuiApplication(["qt-graphics-check"])
         cls.context = QOpenGLContext()
@@ -39,7 +39,7 @@ class RealGraphicsTests(unittest.TestCase):
         cls.surface.destroy()
 
     def setUp(self):
-        from PyQt6.QtOpenGL import QOpenGLFramebufferObject
+        from PySide6.QtOpenGL import QOpenGLFramebufferObject
         from view.qt.gl_buffers import PointBuffers
         gl = self.gl
         self.fbo = QOpenGLFramebufferObject(64, 64)

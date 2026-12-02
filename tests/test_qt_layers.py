@@ -21,7 +21,7 @@ class LayerTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        from PyQt6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication
         cls.app = QApplication.instance() or QApplication([])
 
     def block(self):
@@ -66,5 +66,5 @@ class LayerTests(unittest.TestCase):
         self.assertFalse(page.point_cloud_view.layer_visible["points"])
         self.assertEqual(48, len(page.point_cloud_view.box_vertices))
         self.assertEqual(123, len(page.point_cloud_view.points))
-        from PyQt6.QtWidgets import QCheckBox
+        from PySide6.QtWidgets import QCheckBox
         self.assertEqual({"点云", "外框", "内框", "挂具"}, {box.text() for box in page.findChildren(QCheckBox)})

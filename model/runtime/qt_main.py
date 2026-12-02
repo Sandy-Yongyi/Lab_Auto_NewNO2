@@ -1,4 +1,4 @@
-"""PyQt6 application construction and guarded standalone entry point."""
+"""PySide6 application construction and guarded standalone entry point."""
 
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ def build_controller(*, control_type=2, data_path=None, data_name=None) -> Contr
 def main(*, control_type=2, data_path=None, data_name=None) -> int:
     args = parse_launch_arguments(sys.argv[1:], control_type=control_type, data_path=data_path, data_name=data_name)
     prepare_environment()
-    from PyQt6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication
     from view.qt.QtUiBridge import QtUiBridge
     from view.qt.main_window import IndustrialMainWindow
 
