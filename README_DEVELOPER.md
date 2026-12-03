@@ -2,6 +2,14 @@
 
 本文随开发交付包提供，可独立阅读。底层采集和处理以 `acquisition_sdk` 二进制库交付，项目控制、界面、报文、运动规划及分枪规则提供 Python 源码。SDK版本通过 `acquisition_sdk.__version__` 查询，Python接口版本通过 `acquisition_sdk.SDK_API_VERSION` 查询。
 
+## SDK v0.2.4（2026-12-03）
+
+- 完整工件模式增加整云柜体分区。将 `ProcessConfig.toml` 的 `find_boundary_type` 设为 `3` 后，由 `DataProcessingProcess` 直接调用整云算法。默认仍为 `2`。
+- 整云模式按 X/Y/Z 尺寸判断柜体，识别外框、内框和挂具。绘制共用 `BlockData`，挂具可携带独立的 X 边界。
+- 激光状态和各激光遮挡点数通过独立状态队列发送给 PLC 进程，状态更新不占用点云处理队列。
+- 点云文件名使用 `combined_YYYYMMDD_HHMMSS.txt` 等方向前缀和秒级时间戳。同秒出现重名时，该工件的所有方向改用唯一的保存任务 ID 为后缀。
+- `SDK_API_VERSION` 仍为 `1`。升级时成对替换 SDK 二进制、类型声明和开放控制代码，保留现场 PLC 报文和配置。
+
 ## SDK v0.2.3（2026-12-02）
 
 - 控制中心迁移到 PySide6，沿用现有布局、主题、设备操作和 OpenGL 点云视图。

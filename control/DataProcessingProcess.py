@@ -3,8 +3,7 @@ import sys
 import queue
 import numpy as np
 import multiprocessing
-from acquisition_sdk import DataFindBlocks
-from acquisition_sdk import BlockData
+from acquisition_sdk import BlockData, DataFindBlocks, DataPartitionWholeCloud
 from model.utils.TomlLoader import TomlLoader
 from model.utils.LidarDirectionUtil import SIDE_DIRECTIONS
 from model.utils.WorkpieceOriginUtil import get_origin_side, transform_points_for_origin
@@ -36,8 +35,14 @@ class DataProcessingProcess(multiprocessing.Process):
             sys.stdout = self.stdout
         if hasattr(self, 'stderr'):
             sys.stderr = self.stderr
-        # 初始化数据处理控制器
-        self.data_processor = DataFindBlocks()
+        if self.process_config["find_boundary_type"] == 3:
+            self._partition_points = DataPartitionWholeCloud(self.process_config).process
+        else:
+            legacy_processor = DataFindBlocks()
+            legacy_processor.process_config = self.process_config
+            legacy_processor.find_y_plane = self.process_config["find_y_plane"]
+            legacy_processor.max_jig_count = self.process_config.get("max_jig_count", 5)
+            self._partition_points = legacy_processor.start_process
 
         while not self.shutdown_flag:
             try:
@@ -127,8 +132,13 @@ class DataProcessingProcess(multiprocessing.Process):
             process_points = transform_points_for_origin(process_points, self.read_data_config)
 
         self._heartbeat.touch(force=True)
-        processed = self.data_processor.start_process(process_points, lidar_status, data_dir=1)
-        self._heartbeat.touch(force=True)
+        try:
+            processed = self._partition_points(process_points, lidar_status, data_dir=1)
+        except Exception:
+            logger.exception("Workpiece partition failed for data_dir=%s", data_dir)
+            return None
+        finally:
+            self._heartbeat.touch(force=True)
         print(f"data_dir: {data_dir}, processed:{processed}")
         if isinstance(processed, BlockData):
             return processed

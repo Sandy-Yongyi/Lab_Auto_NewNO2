@@ -79,6 +79,9 @@ def save_job(job, pool_descriptor, output_dir, file_format="txt", heartbeat=None
     for token in (suffix, job["job_id"], *job["channels"]):
         if not re.fullmatch(r"[A-Za-z0-9_-]+", token):
             raise ValueError("Invalid point cloud output name")
+    if suffix != job["job_id"] and not (output_dir / f"{job['job_id']}.complete.json").exists():
+        if any(blocks and (output_dir / f"{channel}_{suffix}.{file_format}").exists() for channel, blocks in job["channels"].items()):
+            suffix = job["job_id"]
     threshold = float(job.get("z_reset_threshold", 160000))
     normalization = job.get("normalization", "absolute_sorted" if job.get("strategy") == "continuous_bidirectional" else "relative_z")
     if normalization not in ("relative_z", "absolute_sorted"):

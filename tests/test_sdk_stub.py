@@ -41,7 +41,7 @@ class DeveloperStubTests(unittest.TestCase):
     def test_method_declarations_stay_within_frozen_contract(self):
         reduced, _ = generate_stub(upper_layer_only=True)
         contract = json.loads((ROOT / 'tools/sdk_public_api.json').read_text())
-        self.assertEqual(21, len(contract['exports']))
+        self.assertEqual(22, len(contract['exports']))
         for node in ast.parse(reduced).body:
             if isinstance(node, ast.ClassDef):
                 methods = {item.name for item in node.body if isinstance(item, ast.FunctionDef)}

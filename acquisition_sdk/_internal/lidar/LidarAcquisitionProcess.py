@@ -67,6 +67,9 @@ class LidarAcquisitionProcess(multiprocessing.Process):
         self.pulse_queue = pulse_queue
         self.viz_queue = viz_queue
         self.raw_data_queue = raw_data_queue
+        from model.utils.QueueUtil import DropOldestQueue
+        self.lidar_status_queue = DropOldestQueue(1)
+        self._last_lidar_feedback_time = float("-inf")
         self._heartbeat = ProcessHeartbeat(heartbeat, heartbeat_interval_s)
         self.ui_status = UiStatusPublisher(None, "lidar")
         self.read_data_config = TomlLoader.load(f"{config_dir}\\ReadDataConfig.toml")
@@ -96,7 +99,7 @@ class LidarAcquisitionProcess(multiprocessing.Process):
         self.any_scanning_active = False
         self.scan_base_pulse = None
         self.last_lidar_status_poll_time = 0.0
-        self.lidar_status_poll_interval = float(self.read_data_config.get("lidar_status_poll_interval_s", 0.5) or 0.5)
+        self.lidar_status_poll_interval = float(self.read_data_config.get("lidar_status_poll_interval_s", 1.0) or 1.0)
 
         # 数据存储
         self.data_dir = Path(os.getcwd() + "\\data")
@@ -702,11 +705,18 @@ class LidarAcquisitionProcess(multiprocessing.Process):
         generation = int(self.plc_connection_generation)
         if not reset_queue and feedback == getattr(self, "_last_published_lidar_feedback", None) and generation == self._last_published_lidar_generation:
             return
-        self.raw_data_queue.put({
+        now = time.monotonic()
+        previous = getattr(self, "_last_published_lidar_feedback", None)
+        status_changed = previous is None or feedback["lidar_status"] != previous["lidar_status"]
+        generation_changed = generation != self._last_published_lidar_generation
+        if not reset_queue and not status_changed and not generation_changed and now - self._last_lidar_feedback_time < 1.0:
+            return
+        self.lidar_status_queue.put({
             **feedback,
             "reset_queue": bool(reset_queue),
             "plc_generation": generation,
         })
+        self._last_lidar_feedback_time = now
         self._last_published_lidar_feedback = feedback
         self._last_published_lidar_generation = generation
 
@@ -828,11 +838,10 @@ class LidarAcquisitionProcess(multiprocessing.Process):
             raise RuntimeError("Point cloud save task queue is not initialized")
         started = time.perf_counter()
         self._save_job_counter += 1
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         job_id = f"{stamp}_{os.getpid()}_{self._save_job_counter}"
-        suffix = job_id
         job = self.save_buffer.seal(
-            job_id, filename_suffix=suffix, incomplete=incomplete,
+            job_id, filename_suffix=stamp, incomplete=incomplete,
             strategy=self.strategy_name,
             normalization="absolute_sorted" if is_continuous_bidirectional_mode(self.strategy_name) else "relative_z",
             preview_enabled=not (is_complete_workpiece_mode(self.strategy_name) and getattr(self, "draw_type", 1) == 2),

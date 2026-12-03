@@ -6,7 +6,7 @@ the compiled acquisition_sdk extension while keeping the same imports.
 
 from importlib import import_module
 
-__version__ = "0.2.3"
+__version__ = "0.2.4"
 SDK_API_VERSION = 1
 
 _EXPORT_GROUPS = {
@@ -16,6 +16,7 @@ _EXPORT_GROUPS = {
     "dataprocess.DataFilter": ("DataFilter",),
     "dataprocess.DataSplitting": ("DataSplitting",),
     "dataprocess.complete_workpiece.DataFindBlocks": ("DataFindBlocks",),
+    "dataprocess.complete_workpiece.DataPartitionWholeCloud": ("DataPartitionWholeCloud",),
     "dataprocess.frame_by_frame.BuildSideFrame": ("build_side_frame",),
     "dataprocess.frame_by_frame.BeamDetector": ("BeamDetector", "BeamResult"),
     "formats.FrameQueueManager": ("FrameQueueManager",),

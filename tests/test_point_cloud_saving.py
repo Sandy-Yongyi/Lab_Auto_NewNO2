@@ -93,6 +93,22 @@ class WriterTests(BufferTests):
         self.assertEqual(path.read_bytes(), reference.read_bytes())
         self.assertTrue((Path(self.directory.name) / f"{job['job_id']}.complete.json").exists())
 
+    def test_workpieces_in_the_same_second_keep_distinct_grouped_filenames(self):
+        from acquisition_sdk._internal.pointcloud.PointCloudSaveProcess import save_job
+
+        _, job = self.make_job()
+        stamp = "20261012_120000"
+        first = {**job, "job_id": f"{stamp}_7_1", "filename_suffix": stamp}
+        second = {**job, "job_id": f"{stamp}_7_2", "filename_suffix": stamp,
+                  "channels": {**job["channels"], "left": job["channels"]["combined"]}}
+        save_job(first, self.pool.descriptor, self.directory.name)
+        original = Path(self.directory.name) / f"combined_{stamp}.txt"
+        before = original.read_bytes()
+        save_job(second, self.pool.descriptor, self.directory.name)
+        self.assertEqual(before, original.read_bytes())
+        self.assertTrue((original.parent / f"combined_{stamp}_7_2.txt").is_file())
+        self.assertTrue((original.parent / f"left_{stamp}_7_2.txt").is_file())
+
     def test_continuous_reverse_keeps_absolute_z_and_sorts_entire_channel(self):
         from acquisition_sdk._internal.pointcloud.PointCloudSaveProcess import save_job
         points = np.array([[3., 20., 98.], [2., 10., 98.], [1., 20., 95.], [9., 2., 50.]])

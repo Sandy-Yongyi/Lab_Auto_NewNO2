@@ -40,7 +40,8 @@ def box_geometry(data, include: set[str] | None = None) -> tuple[np.ndarray, np.
             add([_get(region, f"outside_{key}") for key in ("x_min", "x_max", "y_min", "y_max", "z_min", "z_max")], REGION_COLORS["outside"], "outside")
         if outside:
             for jig in _get(data, "jig_data", ()) or ():
-                add([_get(outside[0], "outside_x_min"), _get(outside[0], "outside_x_max"),
+                x_min, x_max = _get(jig, "jig_x_min"), _get(jig, "jig_x_max")
+                add([_get(outside[0], "outside_x_min") if x_min is None else x_min, _get(outside[0], "outside_x_max") if x_max is None else x_max,
                      _get(jig, "jig_y_min"), _get(jig, "jig_y_max"),
                      _get(jig, "jig_z_min"), _get(jig, "jig_z_max")], REGION_COLORS["jig"], "jig")
     for inside in _get(data, "inside_data", ()) or ():

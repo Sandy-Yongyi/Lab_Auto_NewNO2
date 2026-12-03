@@ -24,6 +24,9 @@ def worker(queue):
 if __name__ == '__main__':
     import acquisition_sdk as sdk
     assert sdk.__compiled__.module
+    assert sdk.__version__ == sys.argv[2]
+    import numpy as np
+    assert sdk.DataPartitionWholeCloud({}).process(np.empty((0, 3)), 0, 1) == []
     for name in sdk.__all__: getattr(sdk, name)
     from model.MovingFrameData import SendMovingFrameData
     assert len(SendMovingFrameData().to_bytes()) == 498
@@ -80,7 +83,7 @@ def main():
             raise ValueError(f'Unexpected delivery directory: {excluded}')
     probe = output / 'verify_release.py'
     probe.write_text(PROBE, encoding='utf-8')
-    subprocess.run([sys.executable, '-I', '-B', str(probe), str(extracted)], cwd=output, timeout=60, check=True)
+    subprocess.run([sys.executable, '-I', '-B', str(probe), str(extracted), version], cwd=output, timeout=60, check=True)
     subprocess.run([sys.executable, '-B', str(extracted / 'main.py'), '--check-deployment'], cwd=output, timeout=60, check=True)
     result = {'archive': str(archive), 'sha256': hashlib.sha256(archive.read_bytes()).hexdigest(),
               'verified_files': len(manifest['files']), 'stub_exports': manifest['stub_exports'],

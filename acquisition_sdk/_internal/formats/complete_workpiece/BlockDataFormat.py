@@ -31,6 +31,8 @@ class JigData:
     jig_y_max: Optional[int] = None                                  # 挂具方块y最大值
     jig_z_min: Optional[int] = None                                  # 挂具方块z最小值
     jig_z_max: Optional[int] = None                                  # 挂具方块z最大值
+    jig_x_min: Optional[int] = None                                  # 挂具方块x最小值
+    jig_x_max: Optional[int] = None                                  # 挂具方块x最大值
 
 
 @dataclass

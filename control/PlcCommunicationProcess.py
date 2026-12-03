@@ -379,6 +379,7 @@ class PlcCommunicationProcess(multiprocessing.Process):
             self._heartbeat.touch()
             if not self._update_plc_data():
                 continue
+            self._process_lidar_status_update()
             if not self._handle_realtime_queue_overflow():
                 self._process_pending_scan_data()
             self._update_enable_value()
@@ -397,6 +398,35 @@ class PlcCommunicationProcess(multiprocessing.Process):
                     raise
             if is_continuous_bidirectional_mode(self.strategy_name):
                 self._publish_continuous_scan_state()
+
+    def _process_lidar_status_update(self):
+        status_queue = getattr(self, "lidar_status_queue", None)
+        if status_queue is None:
+            return
+        try:
+            packet = status_queue.get_nowait()
+        except Empty:
+            return
+        if packet.get("plc_generation", self.plc_connection_generation) != self.plc_connection_generation:
+            return
+        if is_continuous_bidirectional_mode(self.strategy_name):
+            status = self._lidar_status_from_packet(packet)
+            if status is not None:
+                self.lidar_status = status
+                self.continuous_lidar_ready = True
+                if status in (1, 2):
+                    self.continuous_scan._fault(f"Lidar acquisition fault: status={status}")
+                elif status == 3:
+                    self.continuous_scan.request_retry()
+                if packet.get("reset_queue"):
+                    if self.continuous_scan.stage == "retry_wait":
+                        self.continuous_scan.retry_acknowledged = True
+                    else:
+                        self.continuous_scan.request_retry()
+        else:
+            self._update_lidar_status_from_packet(packet)
+            if packet.get("reset_queue"):
+                self._clear_all_frame_queues()
 
     def _process_pending_scan_data(self) -> None:
         if is_continuous_bidirectional_mode(self.strategy_name):

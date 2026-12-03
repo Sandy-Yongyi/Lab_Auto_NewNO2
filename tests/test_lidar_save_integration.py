@@ -68,15 +68,19 @@ class LidarOcclusionTests(unittest.TestCase):
         plc = PlcCommunicationProcess(raw, queue.Queue(), queue.Queue(), machine_data_queue=machine,
                                       strategy_name="complete_workpiece")
         plc.read_data_config["radius_num"] = 100
-        plc.frame_queue_manager = Mock()
+        plc.frame_queue_manager = Mock(active_directions=[])
         plc.complete_workpiece_planner = Mock()
         plc.complete_workpiece_planner.build_moving_frame.side_effect = lambda _: SendMovingFrameData()
 
         for sample, status, count in ((acq._capture_frame, 1, 101), (acq._poll_lidar_status_if_due, 2, 101),
                                       (lambda: acq._poll_lidar_status_if_due(force=True), 0, 0)):
             sample()
-            processor._process_data(raw.get_nowait())
-            plc._process_workpiece_data()
+            self.assertTrue(raw.empty())
+            plc.lidar_status_queue = queue.Queue()
+            packet = acq.lidar_status_queue.get(timeout=2)
+            plc.plc_connection_generation = packet["plc_generation"]
+            plc.lidar_status_queue.put(packet)
+            plc._process_lidar_status_update()
             self.assertEqual(status, plc.lidar_status)
             frame, _ = SendMovingFrameData.from_bytes(plc._axis_to_moving_frame().to_bytes())
             self.assertEqual([0] * 8 + [count], [lidar.OcclPointCount for lidar in frame.LidarList])
@@ -153,7 +157,7 @@ class LidarOcclusionTests(unittest.TestCase):
         self.assertEqual(["left_down", "right_down"], acq.active_directions)
         np.testing.assert_array_equal(acq.direction_states["left_down"].last_diff_origin_filtered, local[[0, 1, 3]])
         np.testing.assert_array_equal(acq.direction_states["right_down"].last_diff_origin_filtered, local[[1, 2]])
-        self.assertEqual([0] * 8 + [7], raw.get_nowait()["lidar_occlusion_counts"])
+        self.assertEqual([0] * 8 + [7], acq.lidar_status_queue.get(timeout=2)["lidar_occlusion_counts"])
 
         with patch.object(TomlLoader, "load", return_value={"down_lidar_ids": ["9"]}):
             manager = FrameQueueManager("SystemConfig.toml", stack_size=2, read_data_config=config)
@@ -270,6 +274,9 @@ class AcquisitionSavingTests(unittest.TestCase):
         self.process.data_split = DataSplitting()
         self.process.all_xyz_data = np.empty((0, 3))
         self.process.viz_queue = queue.Queue()
+        self.process.lidar_status_queue = queue.Queue()
+        self.process._last_lidar_feedback_time = float("-inf")
+        self.process._last_published_lidar_generation = None
         self.process._save_job_counter = 0
         self.process.draw_type = 2
         self.process._processing_chunks = {}

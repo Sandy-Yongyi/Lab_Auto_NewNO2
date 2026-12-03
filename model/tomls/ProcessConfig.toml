@@ -16,7 +16,8 @@ max_jig_count = 5                  # 单个工件最多保留的挂具数量
 x_range = 300                      # 判断为柜体的x轴范围,需大于才是柜体,否则为平板
 y_range = 300                      # 判断为柜体的y轴范围
 z_range = 300                      # 判断为柜体的z轴范围
-find_boundary_type = 2             # 找分区方式,1为固定6分区,2为随机分区
+find_boundary_type = 2             # 1=固定六分区，2=自动分区，3=整云几何分区
+whole_cloud_voxel_size = 10        # 整云降采样和柜口投影分辨率，单位 mm
 inside_x_use_middle = 0            # 1=使用整体X中心点，0=使用整体X最小值加偏移量
 inside_x_min_offset = 150          # 偏移模式的X偏移量，单位mm；判断阈值=x_min+该值
 inside_partition_min_y_range = 100  # 按每帧z查找分区内分区最小Y范围，单位mm

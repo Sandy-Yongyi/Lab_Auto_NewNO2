@@ -203,6 +203,7 @@ class PipelineRuntime:
             control_queue=self.control_queue, machine_data_queue=machine_data_queue, heartbeat=heartbeat,
             heartbeat_interval_s=self.process_heartbeat_interval_s,
         )
+        plc.lidar_status_queue = getattr(self.lidar_acquisition, "lidar_status_queue", None)
         plc.daemon = True
         plc.txt_frame_replay = txt_frame_replay
         if txt_frame_replay:

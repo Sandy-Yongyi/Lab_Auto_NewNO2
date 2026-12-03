@@ -55,6 +55,11 @@ def transform_block_data_for_origin(block_data, config: dict | None):
         outside.outside_x_min = reference_x - x_max
         outside.outside_x_max = reference_x - x_min
 
+    for jig in getattr(transformed, "jig_data", []) or []:
+        x_min, x_max = getattr(jig, "jig_x_min", None), getattr(jig, "jig_x_max", None)
+        if x_min is not None and x_max is not None:
+            jig.jig_x_min, jig.jig_x_max = reference_x - x_max, reference_x - x_min
+
     for inside in getattr(transformed, "inside_data", []) or []:
         for subinside in getattr(inside, "subinside_datalist", []) or []:
             x_min = getattr(subinside, "subinside_x_min", None)
