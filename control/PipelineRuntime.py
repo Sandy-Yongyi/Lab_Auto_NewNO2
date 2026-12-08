@@ -11,6 +11,8 @@ import os
 import queue
 import time
 from collections import deque
+from dataclasses import replace
+from math import isfinite
 from typing import Any
 
 from model.utils.ConfigurationService import ConfigurationService
@@ -20,7 +22,7 @@ from model.utils.QueueUtil import QueueLimits
 from model.telemetry.RuntimeStateCollector import RuntimeStateCollector
 from model.runtime.ProcessHealthMonitor import ProcessHealthMonitor
 from acquisition_sdk import PointCloudFileProcess, resolve_txt_files
-from model.telemetry.UiState import DeviceState, TaskState
+from model.telemetry.UiState import DeviceState, LidarState, TaskState
 from acquisition_sdk import DataFilter
 from model.utils.LidarDirectionUtil import get_active_lidar_config
 from model.utils.LoggerUtil import logger, manage_log_files, log_directory
@@ -75,6 +77,7 @@ class PipelineRuntime:
         self.read_data_config = self.configuration_service.load_read_data()
         self.mode_config = TomlLoader.load(self.mode_config_path)
         self.sys_config = TomlLoader.load(os.path.join(self.toml_path, "SystemConfig.toml"))
+        self.configured_lidars = self._load_configured_lidars()
         self.strategy_name = strategy_name_from_code(self.mode_config.get("strategy_name"))
         self.chain_speed = int(self.read_data_config.get("lidar_scan_speed", 25))
         self.process_heartbeat_interval_s = float(self.read_data_config.get("process_heartbeat_interval_s", 1))
@@ -102,6 +105,22 @@ class PipelineRuntime:
     @staticmethod
     def _heartbeat():
         return multiprocessing.Value("d", time.monotonic())
+
+    def _load_configured_lidars(self) -> tuple[LidarState, ...]:
+        directions = get_active_lidar_config(self.sys_config)
+        if not directions:
+            return ()
+        config = TomlLoader.load(os.path.join(self.toml_path, "LidarConfig.toml"))
+        rows = []
+        for side, groups in (("left", ("left_upper", "left")), ("right", ("right_upper", "right")), ("down", ("down",))):
+            group_rows = []
+            for group in groups:
+                for lidar_id in directions.get(group, ()):
+                    height = config.get(lidar_id, {}).get("same_origin_offset_y")
+                    height = height if type(height) in (int, float) and isfinite(height) else None
+                    group_rows.append(LidarState(lidar_id, side, height))
+            rows.extend(sorted(group_rows, key=lambda row: float("-inf") if row.height_mm is None else row.height_mm, reverse=True))
+        return tuple(rows)
 
     def _register(self, process: Any, heartbeat: Any) -> None:
         self.processes.append(process)
@@ -262,6 +281,7 @@ class PipelineRuntime:
             snapshot["fault"] = fault.detail
         snapshot["chain_speed"] = self.chain_speed
         snapshot["chain_status"] = "运行中" if self.running else "待机"
+        snapshot["lidars"] = self.configured_lidars
         if self.control_type == 3:
             feedback = self._ui_feedback.get("files", {})
             detail = feedback.get("detail", "等待导入 TXT 点云" if self.running else "待机")
@@ -287,6 +307,9 @@ class PipelineRuntime:
             return online, detail
         plc_online, plc_detail = device_feedback("plc", self.plc_handler)
         lidar_online, lidar_detail = device_feedback("lidar", self.lidar_acquisition)
+        if self.control_type == 2 and self.lidar_acquisition is not None and self.lidar_acquisition.is_alive():
+            samples = self._ui_feedback.get("lidar", {}).get("lidar_samples", {})
+            snapshot["lidars"] = self._lidars_with_samples(samples, now)
         if self.control_type == 1:
             lidar_online, lidar_detail = False, "TXT 联调 · 不启用激光"
         plc_feedback = self._ui_feedback.get("plc", {})
@@ -318,6 +341,15 @@ class PipelineRuntime:
         )
         snapshot["alarms"] = self._device_alarms(plc_online, plc_feedback, snapshot["all_devices_safe"], servo_ready)
         return snapshot
+
+    def _lidars_with_samples(self, samples, now) -> tuple[LidarState, ...]:
+        rows = []
+        for row in self.configured_lidars:
+            sample = samples.get(row.lidar_id)
+            if sample is not None and 0 <= now - sample[1] <= 5:
+                row = replace(row, occlusion_count=sample[0])
+            rows.append(row)
+        return tuple(rows)
 
     def _device_alarms(self, plc_online, plc_feedback, all_devices_safe, servo_ready) -> tuple[str, ...]:
         alarms = tuple(self._faults)

@@ -5,13 +5,14 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QListWidget, QListWid
 
 from model.telemetry.UiState import UiState
 from view.qt.pages import DeviceConfigurationPage, RealtimeControlPage, DeviceControlPage
+from view.qt.lidar_status_page import LidarStatusPage
 from view.qt.theme import CYAN, MUTED, build_industrial_stylesheet, ui_px
 from view.qt.auth import authorize
 
 
 class IndustrialMainWindow(QMainWindow):
-    ROUTES = ("realtime", "device_control", "configuration")
-    ROUTE_LABELS = ("实时控制", "设备控制", "设备配置")
+    ROUTES = ("realtime", "device_control", "configuration", "lidar_status")
+    ROUTE_LABELS = ("实时控制", "设备控制", "设备配置", "激光状态")
 
     def __init__(self, controller, bridge=None, parent=None):
         super().__init__(parent)
@@ -76,7 +77,8 @@ class IndustrialMainWindow(QMainWindow):
         self.realtime_page = RealtimeControlPage(self.controller)
         self.device_control_page = DeviceControlPage(self.controller)
         self.configuration_page = DeviceConfigurationPage(self.controller)
-        for page in (self.realtime_page, self.device_control_page, self.configuration_page):
+        self.lidar_status_page = LidarStatusPage()
+        for page in (self.realtime_page, self.device_control_page, self.configuration_page, self.lidar_status_page):
             self.workspace.addWidget(page)
         content.addWidget(self.workspace, 1)
         layout.addLayout(content, 1)
@@ -100,6 +102,7 @@ class IndustrialMainWindow(QMainWindow):
         self.realtime_page.apply_state(state)
         self.device_control_page.apply_state(state)
         self.configuration_page.apply_state(state)
+        self.lidar_status_page.apply_state(state)
         if self._close_pending and not state.running and not state.stopping:
             QTimer.singleShot(0, self.close)
 

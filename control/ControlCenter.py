@@ -47,7 +47,7 @@ class ControlCenter:
         self._local_alarms: tuple[str, ...] = ()
         self._shutdown = ShutdownCoordinator(self._runtime.stop_pipeline, self._stop_results.put) if async_stop else None
         self._state = UiState.empty(strategy_name)
-        self._state = self._replace_state(chain_speed=chain_speed)
+        self._state = self._replace_state(chain_speed=chain_speed, lidars=getattr(runtime, "configured_lidars", ()))
 
     @property
     def running(self) -> bool:
@@ -121,7 +121,7 @@ class ControlCenter:
         status = "停止失败" if live_workers else ("启动失败" if self._startup_failed else ("停止完成" if not errors else "停止完成（有告警）"))
         self._state = self._replace_state(stopping=live_workers, chain_status=status, alarms=tuple(dict.fromkeys(self._state.alarms + self._local_alarms)))
         if not live_workers:
-            self._state = self._replace_state(points=None, boxes=None, task=TaskState())
+            self._state = self._replace_state(points=None, boxes=None, task=TaskState(), lidars=getattr(self._runtime, "configured_lidars", ()))
         for error in errors:
             self._state = self._state.with_log(LogEvent(level="ERROR", message=str(error), source="shutdown"))
 
@@ -137,7 +137,7 @@ class ControlCenter:
             return
         data = self._runtime.poll() or {}
         allowed = {"chain_position", "chain_status", "chain_speed", "chain_speed_mm_s", "device_enable_mask", "pc_auto_mode", "all_devices_safe",
-                   "points", "boxes", "devices", "task", "alarms"}
+                   "points", "boxes", "devices", "task", "alarms", "lidars"}
         changes = {key: value for key, value in data.items() if key in allowed}
         if "updated" in data:
             if not data["updated"]:

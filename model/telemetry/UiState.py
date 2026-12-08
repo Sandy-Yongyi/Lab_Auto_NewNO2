@@ -23,6 +23,14 @@ class DeviceState:
 
 
 @dataclass(frozen=True, slots=True)
+class LidarState:
+    lidar_id: str
+    side: str
+    height_mm: float | None
+    occlusion_count: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class GunPlanState:
     machine_id: int
     gun_id: int
@@ -71,6 +79,7 @@ class UiState:
     task: TaskState = TaskState()
     alarms: tuple[str, ...] = ()
     logs: tuple[LogEvent, ...] = ()
+    lidars: tuple[LidarState, ...] = ()
 
     @classmethod
     def empty(cls, strategy_name: str) -> "UiState":

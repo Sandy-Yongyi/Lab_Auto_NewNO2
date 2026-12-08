@@ -56,7 +56,29 @@ class IndustrialMainWindowTests(unittest.TestCase):
         from view.qt.main_window import IndustrialMainWindow
 
         window = IndustrialMainWindow(controller=FakeController())
-        self.assertEqual(window.route_names(), ("realtime", "device_control", "configuration"),)
+        self.assertEqual(window.route_names(), ("realtime", "device_control", "configuration", "lidar_status"),)
+
+    def test_lidar_status_page_displays_counts_and_waiting_feedback(self):
+        from PySide6.QtWidgets import QLabel
+        from model.telemetry.UiState import LidarState, UiState
+        from view.qt.main_window import IndustrialMainWindow
+
+        window = IndustrialMainWindow(FakeController())
+        window.navigation.setCurrentRow(3)
+        self.assertIs(window.workspace.currentWidget(), window.lidar_status_page)
+        window.apply_state(UiState(strategy_name="frame_by_frame", lidars=(
+            LidarState("1", "left", 3800, 23), LidarState("2", "left", 1700, 0), LidarState("4", "right", None),
+        )))
+        labels = [label.text() for label in window.lidar_status_page.findChildren(QLabel)]
+        for label in ("左侧激光", "右侧激光", "激光 1", "3800 mm", "23 点", "0 点", "待反馈"):
+            self.assertIn(label, labels)
+        self.assertLess(labels.index("激光 1"), labels.index("激光 2"))
+        window.apply_state(UiState(strategy_name="frame_by_frame", lidars=(
+            LidarState("1", "left", 3800, 0), LidarState("2", "left", 1700, 71), LidarState("4", "right", None),
+        )))
+        labels = [label.text() for label in window.lidar_status_page.findChildren(QLabel)]
+        self.assertIn("71 点", labels)
+        self.assertNotIn("23 点", labels)
 
     def test_running_state_keeps_stop_enabled(self):
         from model.telemetry.UiState import UiState
@@ -77,8 +99,8 @@ class IndustrialMainWindowTests(unittest.TestCase):
         self.assertIn("1.50 m/min", window.realtime_page.scan_speed.text())
         self.assertIn("12345", window.realtime_page.chain_position.text())
         self.assertIn("xn_side", window.realtime_page.task_stage.text())
-        self.assertEqual(3, window.workspace.count())
-        self.assertEqual(["实时控制", "设备控制", "设备配置"], [window.navigation.item(i).text() for i in range(window.navigation.count())])
+        self.assertEqual(4, window.workspace.count())
+        self.assertEqual(["实时控制", "设备控制", "设备配置", "激光状态"], [window.navigation.item(i).text() for i in range(window.navigation.count())])
         for name in ("acquisition_page", "tasks_page", "logs_page"):
             self.assertFalse(hasattr(window, name))
         window.navigation.setCurrentRow(2)

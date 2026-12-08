@@ -70,6 +70,34 @@ python main.py
 
 源码启动会先定位项目根目录，再加载 `model/tomls`。冻结应用使用可执行文件所在目录。文件位置和工作目录的处理位于 `model/runtime/app_bootstrap.py`。
 
+### 用 PowerShell 启动和查看实时日志
+
+从 Windows 开始菜单打开独立的 PowerShell 窗口，进入项目根目录并启动软件。将示例路径替换为实际项目路径，使用已安装项目依赖的 Python 3.11。
+
+```powershell
+Set-Location 'D:\Code\Lab_Auto_NewNO2'
+python .\main.py
+```
+
+软件启动并开始写日志后，再打开一个独立的 PowerShell 窗口。以下命令选取最近修改的 `.log` 文件，先显示末尾 50 行，再跟踪新增内容。
+
+```powershell
+Set-Location 'D:\Code\Lab_Auto_NewNO2'
+$log = Get-ChildItem -LiteralPath '.\data\logs' -Filter '*.log' -File |
+    Sort-Object LastWriteTime -Descending |
+    Select-Object -First 1
+if ($log) {
+    Write-Host "正在查看 $($log.Name)"
+    Get-Content -LiteralPath $log.FullName -Encoding UTF8 -Tail 50 -Wait
+} else {
+    Write-Host '尚未找到日志文件，请等软件开始写入后重试。'
+}
+```
+
+在**查看日志的窗口**按 `Ctrl+C` 只会停止查看。软件重启或日志轮转后，重新执行查看命令以选取新的日志文件。
+
+VS Code 可以打开已停止写入的历史日志。实时日志请用上面的 PowerShell 命令查看。即使用独立 PowerShell 启动软件，VS Code 1.148.0 打开持续写入的日志仍可能因窗口渲染进程内存不足（OOM）而退出，切换为纯文本也曾复现。
+
 ## 开发运行方式与采集策略
 
 两者是不同的设置：`CONTROL_TYPE` 决定数据来源和调试方式，`strategy_name` 决定采数、处理及运动规划策略。

@@ -88,6 +88,7 @@ class LidarAcquisitionProcess(multiprocessing.Process):
         self.shutdown_flag = False
         self.lidar_status = 0
         self.lidar_occlusion_counts = [0] * LIDAR_LIST_COUNT
+        self._lidar_samples: dict[str, tuple[int, float]] = {}
         self._last_published_lidar_feedback = None
         self._last_published_lidar_generation = None
         self.last_reported_lidar_status = 0
@@ -498,6 +499,7 @@ class LidarAcquisitionProcess(multiprocessing.Process):
         publisher.publish(
             force=force, status=int(status),
             connected=bool(self.active_directions) and int(status) == 0 and not self.lidar_disconnected,
+            lidar_samples=getattr(self, "_lidar_samples", {}).copy(),
         )
 
     def _connect_with_retry(self, lidar, lidar_id: str, direction: str) -> bool:
@@ -722,11 +724,13 @@ class LidarAcquisitionProcess(multiprocessing.Process):
 
     def _read_lidar_sample(self, lidar, lidar_id):
         self._heartbeat.touch()
+        self._lidar_samples.pop(lidar_id, None)
         data, occlusion_count, scan_failed = lidar.scan()
         self._heartbeat.touch()
         # 无有效样本时保留该槽最近一次有效点数，设备故障另行上报。
         if not scan_failed:
             self.lidar_occlusion_counts[self.lidar_slots[lidar_id]] = occlusion_count
+            self._lidar_samples[lidar_id] = (int(occlusion_count), time.monotonic())
         if self.lidar_disconnected:
             self.lidar_reconnected = True
         self.lidar_disconnected = False

@@ -1,10 +1,64 @@
 import queue
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 
 class UiTelemetryTests(unittest.TestCase):
+    def test_lidars_are_grouped_by_system_config_with_fresh_individual_counts(self):
+        from control.ControlCenter import ControlCenter
+        from control.PipelineRuntime import PipelineRuntime
+
+        with TemporaryDirectory() as directory:
+            config_dir = Path(directory)
+            (config_dir / "ModeConfig.toml").write_text('strategy_name = 1\n', encoding="utf-8")
+            (config_dir / "ReadDataConfig.toml").touch()
+            (config_dir / "SystemConfig.toml").write_text(
+                'left_lidar_ids = ["2", "1"]\nleft_upper_lidar_ids = ["5"]\nright_lidar_ids = ["4"]\ndown_lidar_ids = ["9"]\n', encoding="utf-8")
+            (config_dir / "LidarConfig.toml").write_text(
+                "[1]\nsame_origin_offset_y = 2600\n[2]\nsame_origin_offset_y = 1700\n[5]\nsame_origin_offset_y = 3800\n[4]\nsame_origin_offset_y = 1900\n"
+                "[9]\nsame_origin_offset_y = 100\n", encoding="utf-8")
+            runtime = PipelineRuntime(config_dir=str(config_dir))
+        runtime.ui_status_queue = queue.Queue()
+        runtime.lidar_acquisition = SimpleNamespace(is_alive=lambda: True)
+        controller = ControlCenter(runtime, runtime.strategy_name)
+        self.assertEqual(["5", "1", "2", "4", "9"], [row.lidar_id for row in controller.build_ui_state().lidars])
+        runtime.ui_status_queue.put({"source": "lidar", "timestamp": 100, "connected": False, "status": 1,
+                                     "lidar_samples": {"5": (0, 100), "1": (17, 100), "2": (4, 92), "9": (2, 100)}})
+        with patch("control.PipelineRuntime.time.monotonic", return_value=101):
+            controller.poll_once()
+        rows = controller.build_ui_state().lidars
+        self.assertEqual(["left", "left", "left", "right", "down"], [row.side for row in rows])
+        self.assertEqual([3800, 2600, 1700, 1900, 100], [row.height_mm for row in rows])
+        self.assertEqual([0, 17, None, None, 2], [row.occlusion_count for row in rows])
+        with patch("control.PipelineRuntime.time.monotonic", return_value=107):
+            controller.poll_once()
+        self.assertTrue(all(row.occlusion_count is None for row in controller.build_ui_state().lidars))
+
+    def test_lidar_feedback_omits_failed_samples_without_erasing_plc_counts(self):
+        from acquisition_sdk._internal.lidar.LidarAcquisitionProcess import LidarAcquisitionProcess
+        from model.utils.UiTelemetry import UiStatusPublisher
+
+        output = queue.Queue()
+        process = LidarAcquisitionProcess(queue.Queue(), queue.Queue(), queue.Queue(), {"left": ["1"], "right": ["2"]}, "model/tomls")
+        process.ui_status = UiStatusPublisher(output, "lidar")
+        lidar = Mock()
+        lidar.scan.side_effect = [(None, 17, False), (None, 0, False), (None, 0, True), ConnectionResetError]
+        process._read_lidar_sample(lidar, "1")
+        process._read_lidar_sample(lidar, "2")
+        process._publish_ui_status(1, force=True)
+        self.assertEqual({"1": 17, "2": 0}, {key: sample[0] for key, sample in output.get_nowait()["lidar_samples"].items()})
+        process._read_lidar_sample(lidar, "1")
+        process._publish_ui_status(2, force=True)
+        self.assertEqual(["2"], list(output.get_nowait()["lidar_samples"]))
+        with self.assertRaises(ConnectionResetError):
+            process._read_lidar_sample(lidar, "2")
+        process._publish_ui_status(3, force=True)
+        self.assertEqual({}, output.get_nowait()["lidar_samples"])
+        self.assertEqual(17, process.lidar_occlusion_counts[0])
+
     def test_qt_alarm_snapshot_reports_lidar_fault_return_and_recovery(self):
         from control.PipelineRuntime import PipelineRuntime
         from control.PlcCommunicationProcess import PlcCommunicationProcess
