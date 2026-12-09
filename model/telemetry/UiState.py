@@ -80,6 +80,11 @@ class UiState:
     alarms: tuple[str, ...] = ()
     logs: tuple[LogEvent, ...] = ()
     lidars: tuple[LidarState, ...] = ()
+    manual_chain_control: int = 0
+    manual_chain_set_speed: int = 25
+    manual_chain_sent_speed: int | None = None
+    chain_stopped: bool | None = None
+    plc_connection_generation: int | None = None
 
     @classmethod
     def empty(cls, strategy_name: str) -> "UiState":

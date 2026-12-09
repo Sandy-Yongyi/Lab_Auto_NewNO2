@@ -120,6 +120,8 @@ DATA_NAME = None
 
 方式 1、3 使用 `DATA_PATH` 和 `DATA_NAME`。方式 1 的目录回放中，`DATA_NAME=None` 时按自然文件名顺序处理数据集；指定名称时只处理对应数据集。同一原点回放用 `combined_` 点云给各方向建帧，独立原点回放读取 `left_`、`right_`、`left_upper_`、`right_upper_`、`left_down_` 和 `right_down_`。独立原点缺少某一路底部文件时，可用旧 `down_` 文件按该路窗口滤出数据。
 
+方式 3 传入目录时，点击“导入 TXT 点云”后按数据集名称自然顺序绘图。可填写 `DATA_NAME` 只播放指定组。同一原点每 10 秒切换一组 `combined_*.txt`。独立原点每组按左、右顺序分开显示，每 5 秒切换一次。播完保留最后一幅。直接传入单个 TXT 时，只显示该文件。
+
 采集策略由 `model/tomls/ModeConfig.toml` 的整数配置选择，修改后重启：
 
 ```toml

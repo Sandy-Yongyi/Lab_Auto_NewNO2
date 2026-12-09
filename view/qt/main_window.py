@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QListWidget, QListWid
 from model.telemetry.UiState import UiState
 from view.qt.pages import DeviceConfigurationPage, RealtimeControlPage, DeviceControlPage
 from view.qt.lidar_status_page import LidarStatusPage
-from view.qt.theme import CYAN, MUTED, build_industrial_stylesheet, ui_px
+from view.qt.theme import CYAN, DANGER_BACKGROUND, DANGER_LINE, MUTED, build_industrial_stylesheet, ui_px
 from view.qt.auth import authorize
 
 
@@ -54,7 +54,7 @@ class IndustrialMainWindow(QMainWindow):
         self.alarm_banner = QLabel()
         self.alarm_banner.setTextFormat(Qt.TextFormat.PlainText)
         self.alarm_banner.setWordWrap(True)
-        self.alarm_banner.setStyleSheet(f"background: #3b202b; color: #ffd8da; border: 1px solid #7d3645; border-radius: {ui_px(6)}px; padding: {ui_px(10)}px;")
+        self.alarm_banner.setStyleSheet(f"background: {DANGER_BACKGROUND}; color: #ffd8da; border: 1px solid {DANGER_LINE}; border-radius: {ui_px(6)}px; padding: {ui_px(10)}px;")
         self.alarm_banner.hide()
         self.alarm_scroll = QScrollArea()
         self.alarm_scroll.setWidgetResizable(True)

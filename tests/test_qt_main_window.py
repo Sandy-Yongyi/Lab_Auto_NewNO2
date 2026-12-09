@@ -18,6 +18,92 @@ class FakeController:
 
 
 class IndustrialMainWindowTests(unittest.TestCase):
+    def test_manual_chain_defaults_and_keeps_stop_available(self):
+        from dataclasses import replace
+        from unittest.mock import Mock
+
+        from model.telemetry.UiState import DeviceState, UiState
+        from view.qt.pages import DeviceControlPage
+
+        controller = Mock()
+        page = DeviceControlPage(controller)
+        page.resize(850, 540)
+        page.show()
+        self.app.processEvents()
+        chain = page.chain_control_panel
+        devices = (DeviceState("PLC", True), DeviceState("伺服", True))
+        state = UiState("frame_by_frame", running=True, devices=devices, pc_auto_mode=True, plc_connection_generation=0, chain_stopped=True)
+        page.apply_state(state)
+        self.assertEqual((0.5, 6.0, 1.5), (chain.speed.minimum(), chain.speed.maximum(), chain.speed.value()))
+        self.assertEqual("", chain.speed.suffix())
+        self.assertEqual(chain.speed.ButtonSymbols.NoButtons, chain.speed.buttonSymbols())
+        for width in (850, 620, 1020):
+            page.resize(width, 540)
+            self.app.processEvents()
+            for reference, button in ((page.device_buttons[0], chain.direction_buttons), (page.device_buttons[3], chain.motion_buttons)):
+                self.assertLessEqual(abs(reference.width() - button.width()), 1)
+                self.assertLessEqual(abs(reference.mapTo(page, reference.rect().topLeft()).x() - button.mapTo(page, button.rect().topLeft()).x()), 1)
+            self.assertEqual(chain.direction_buttons.width(), chain.forward_button.width() + chain.reverse_button.width())
+            self.assertLessEqual(abs(chain.forward_button.width() - chain.reverse_button.width()), 1)
+            self.assertEqual(chain.close_button.size(), chain.confirm_speed_button.size())
+            self.assertEqual(chain.close_button.mapTo(page, chain.close_button.rect().topLeft()).x(),
+                             chain.confirm_speed_button.mapTo(page, chain.confirm_speed_button.rect().topLeft()).x())
+            self.assertEqual(chain.authority_label.mapTo(page, chain.authority_label.rect().topLeft()).x(),
+                             chain.sent_speed_hint.mapTo(page, chain.sent_speed_hint.rect().topLeft()).x())
+        self.assertFalse(chain.sent_speed_hint.wordWrap())
+        self.assertFalse(chain.forward_button.isEnabled())
+        self.assertTrue(chain.close_button.isChecked())
+        self.assertTrue(chain.forward_button.isChecked())
+        self.assertTrue(chain.stop_button.isChecked())
+        with patch("view.qt.pages.authorize", return_value=True):
+            chain.open_button.click()
+            controller.set_manual_chain_control.assert_called_once_with("open", 0)
+            page.apply_state(replace(state, manual_chain_control=5, manual_chain_sent_speed=25))
+            self.assertTrue(chain.open_button.isChecked())
+            self.assertFalse(chain.close_button.isChecked())
+            self.assertEqual("当前下发链速为 1.50 m/min", chain.sent_speed_hint.text())
+            self.assertTrue(chain.run_button.isEnabled())
+            chain.forward_button.click()
+            self.assertTrue(chain.forward_button.isChecked())
+            chain.reverse_button.click()
+            controller.set_manual_chain_control.assert_called_with("select_reverse", 0)
+            self.assertFalse(chain.forward_button.isChecked())
+            self.assertTrue(chain.reverse_button.isChecked())
+            chain.run_button.click()
+            controller.set_manual_chain_control.assert_called_with("reverse", 0)
+        running_state = replace(state, manual_chain_control=3, chain_stopped=False, manual_chain_sent_speed=25)
+        page.apply_state(running_state)
+        self.assertFalse(chain.close_button.isEnabled())
+        self.assertFalse(chain.forward_button.isEnabled())
+        self.assertFalse(chain.stop_button.isChecked())
+        self.assertTrue(chain.run_button.isChecked())
+        self.assertTrue(chain.speed.isEnabled())
+        self.assertFalse(chain.confirm_speed_button.isEnabled())
+        controller.set_manual_chain_control.reset_mock()
+        chain.speed.setValue(0.5)
+        self.assertEqual(8, chain._speed_mm_s())
+        chain.speed.setValue(0.51)
+        self.assertEqual(9, chain._speed_mm_s())
+        chain.speed.setValue(6.0)
+        self.assertEqual(100, chain._speed_mm_s())
+        chain.speed.setValue(3.0)
+        self.assertEqual("当前下发链速为 1.50 m/min", chain.sent_speed_hint.text())
+        controller.set_manual_chain_control.assert_not_called()
+        with patch("view.qt.pages.authorize", return_value=True):
+            chain.confirm_speed_button.click()
+        controller.set_manual_chain_control.assert_called_once_with("set_speed", 50)
+        self.assertEqual("当前下发链速为 1.50 m/min", chain.sent_speed_hint.text())
+        page.apply_state(replace(running_state, manual_chain_set_speed=50, manual_chain_sent_speed=50))
+        self.assertEqual("当前下发链速为 3.00 m/min", chain.sent_speed_hint.text())
+        chain.stop_button.click()
+        controller.set_manual_chain_control.assert_called_with("stop", 0)
+        page.apply_state(replace(state, manual_chain_control=1, chain_stopped=False))
+        self.assertFalse(chain.close_button.isEnabled())
+        page.apply_state(replace(state, manual_chain_control=1))
+        self.assertTrue(chain.close_button.isEnabled())
+        page.apply_state(replace(state, devices=(devices[0], DeviceState("伺服", False))))
+        self.assertFalse(chain.open_button.isEnabled())
+
     def test_all_pages_refresh_even_when_hidden(self):
         from model.telemetry.UiState import UiState
         from view.qt.main_window import IndustrialMainWindow

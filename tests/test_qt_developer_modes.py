@@ -195,6 +195,27 @@ class DeveloperModesTests(unittest.TestCase):
             np.testing.assert_array_equal([[1, 2, 3], [4, 5, 6]], cloud[:, :3])
             np.testing.assert_allclose(cloud[:, 3:], [[1, 0, 0], [0.14, 0.84, 0.9]])
 
+    def test_view_only_directory_uses_origin_to_select_previews_and_delay(self):
+        from unittest.mock import call
+
+        from acquisition_sdk._internal.pointcloud.PointCloudFileProcess import PointCloudFileProcess
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, x in (("combined_10.txt", 10), ("combined_2.txt", 20), ("right_2.txt", 3), ("left_2.txt", 2), ("left_10.txt", 11)):
+                (root / name).write_text(f"{x} 0 0\n", encoding="utf-8")
+            files = tuple(map(str, sorted(root.iterdir())))
+            for origin, delay, expected in ((1, 10, [20, 10]), (2, 5, [2, 3, 11])):
+                with self.subTest(origin=origin):
+                    viz = Mock()
+                    config = {"translate_data_origin": origin, "workpiece_origin_side": "left"}
+                    loader = PointCloudFileProcess(files, viz, None, None, read_data_config=config, replay_directory=True)
+                    with patch.object(loader._heartbeat, "sleep", side_effect=[None] * (len(expected) - 1) + [StopIteration]) as sleep:
+                        with self.assertRaises(StopIteration):
+                            loader.run()
+                    self.assertEqual([call(delay)] * (len(expected) - 1) + [call(1)], sleep.call_args_list)
+                    self.assertEqual([[x] for x in expected], [entry.args[0]["points"][:, 0].tolist() for entry in viz.put.call_args_list])
+
     def test_plain_single_txt_is_accepted_by_same_origin_legacy_replay(self):
         import queue
         from control.DataProcessWorker import DataProcessWorker

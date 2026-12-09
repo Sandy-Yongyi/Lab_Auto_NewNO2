@@ -34,7 +34,7 @@ class ControlCenter:
         strategy_name: str,
         chain_speed: int = 25,
         save_chain_speed: Callable[[int], None] | None = None,
-        send_control: Callable[[dict[str, int]], None] | None = None,
+        send_control: Callable[[dict[str, str | int]], None] | None = None,
         async_stop: bool = False,
     ):
         self._runtime = runtime
@@ -137,7 +137,8 @@ class ControlCenter:
             return
         data = self._runtime.poll() or {}
         allowed = {"chain_position", "chain_status", "chain_speed", "chain_speed_mm_s", "device_enable_mask", "pc_auto_mode", "all_devices_safe",
-                   "points", "boxes", "devices", "task", "alarms", "lidars"}
+                   "points", "boxes", "devices", "task", "alarms", "lidars", "manual_chain_control", "chain_stopped", "plc_connection_generation",
+                   "manual_chain_set_speed", "manual_chain_sent_speed"}
         changes = {key: value for key, value in data.items() if key in allowed}
         if "updated" in data:
             if not data["updated"]:
@@ -186,6 +187,12 @@ class ControlCenter:
         validate_enable_transition(self._state.device_enable_mask, mask, self._state.pc_auto_mode, self._state.all_devices_safe)
         self._send_control({"device_enable_mask": mask})
         self._state = self._replace_state(device_enable_mask=mask)
+
+    def set_manual_chain_control(self, action: str, speed: int = 0) -> None:
+        state = self._state
+        if not self.running or self.stopping or self.preview_mode or self._send_control is None or state.plc_connection_generation is None:
+            raise RuntimeError("请先启动 PLC 通讯")
+        self._send_control({"manual_chain_action": action, "manual_chain_speed": speed, "plc_generation": state.plc_connection_generation})
 
     def _replace_state(self, **changes: Any) -> UiState:
         return UiState(**{field: changes.get(field, getattr(self._state, field)) for field in UiState.__dataclass_fields__})

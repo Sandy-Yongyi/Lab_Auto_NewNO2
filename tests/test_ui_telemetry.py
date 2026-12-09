@@ -7,6 +7,61 @@ from unittest.mock import Mock, patch
 
 
 class UiTelemetryTests(unittest.TestCase):
+    def test_manual_chain_commands_reach_plc_frame_and_require_stop_before_release(self):
+        from control.PlcCommunicationProcess import PlcCommunicationProcess
+        from model.MovingFrameData import SendMovingFrameData
+
+        process = PlcCommunicationProcess(queue.Queue(), queue.Queue(), queue.Queue())
+        process.simulation_mode = False
+        process.plc_data = SimpleNamespace(ChainPulse=10, ChainSpeed=0, Status=3)
+        for _ in range(5):
+            process._record_manual_chain_feedback()
+        process.frame_by_frame_motion_planner = Mock()
+        process.frame_by_frame_motion_planner.build_moving_frame.side_effect = lambda _: SendMovingFrameData()
+
+        def command(action, speed=0, generation=0):
+            process.control_queue.put({"manual_chain_action": action, "manual_chain_speed": speed, "plc_generation": generation})
+            process._update_enable_value()
+            frame = process._axis_to_moving_frame()
+            return frame.ChainControl, frame.ChainSpeed
+
+        self.assertEqual((0, 0), command("forward", 25))
+        self.assertEqual((5, 25), command("open"))
+        self.assertEqual((1, 25), command("select_reverse"))
+        self.assertEqual((5, 25), command("select_forward"))
+        self.assertEqual((5, 25), command("set_speed", 101))
+        self.assertEqual((7, 25), command("forward"))
+        self.assertEqual((7, 25), command("set_speed", 7))
+        self.assertEqual((7, 50), command("set_speed", 50))
+        self.assertEqual((7, 50), command("close"))
+        self.assertEqual((7, 50), command("reverse"))
+        self.assertEqual((5, 50), command("stop"))
+        self.assertEqual((5, 50), command("close"))
+        for _ in range(5):
+            process._record_manual_chain_feedback()
+        self.assertEqual((0, 0), command("close"))
+        self.assertEqual((0, 0), command("open", generation=1))
+        self.assertEqual((5, 50), command("open"))
+        self.assertEqual((5, 100), command("set_speed", 100))
+        self.assertEqual((3, 100), command("reverse"))
+        process.plc_data.Status = 2
+        process._protect_manual_chain()
+        self.assertEqual((1, 0), command("reverse", 100))
+        process.plc_data.Status = 3
+        process.plc_data.ChainSpeed = 10
+        for _ in range(5):
+            process._record_manual_chain_feedback()
+        process._protect_manual_chain()
+        self.assertEqual((1, 0), command("forward", 25))
+        process.plc_data.ChainSpeed = 0
+        process._record_manual_chain_feedback()
+        process._protect_manual_chain()
+        self.assertEqual((0, 0), command("forward", 25))
+        process.plc_data.Status = 2
+        self.assertEqual((0, 0), command("open"))
+        process._publish_ui_status(connected=False)
+        self.assertEqual((0, 0), command("stop"))
+
     def test_lidars_are_grouped_by_system_config_with_fresh_individual_counts(self):
         from control.ControlCenter import ControlCenter
         from control.PipelineRuntime import PipelineRuntime
@@ -92,14 +147,14 @@ class UiTelemetryTests(unittest.TestCase):
         process.lidar_fault_return_pending = False
         self.assertEqual(("激光已恢复正常，正在确认工件通过。",), alarms(safe=True))
         process.lidar_recovery_required = False
-        self.assertEqual(("激光已恢复正常。",), alarms(safe=True))
+        self.assertEqual((), alarms(safe=True))
 
     def test_servo_and_mode_decode_independent_bits_and_expire(self):
         from control.PipelineRuntime import PipelineRuntime
         runtime = PipelineRuntime()
         runtime.strategy_name = "frame_by_frame"
         runtime.ui_status_queue = queue.Queue()
-        runtime.plc_handler = SimpleNamespace(is_alive=lambda: True)
+        runtime.plc_handler = Mock(is_alive=Mock(return_value=True))
         for status, healthy, mode in ((0, False, "PLC点动模式"), (1, True, "PLC点动模式"), (2, False, "PC自动模式"), (3, True, "PC自动模式")):
             with self.subTest(status=status):
                 runtime.ui_status_queue.put({"source": "plc", "timestamp": 100, "connected": True, "plc_status": status})
@@ -132,7 +187,7 @@ class UiTelemetryTests(unittest.TestCase):
         from model.telemetry.UiState import TaskState
         runtime = PipelineRuntime()
         runtime.ui_status_queue = queue.Queue()
-        runtime.plc_handler = SimpleNamespace(is_alive=lambda: True)
+        runtime.plc_handler = Mock(is_alive=Mock(return_value=True))
         runtime.lidar_acquisition = SimpleNamespace(is_alive=lambda: True)
         self.assertFalse(runtime.poll()["devices"][0].online)
         task = TaskState(name="当前工件", stage="外侧前喷")
@@ -170,8 +225,7 @@ class UiTelemetryTests(unittest.TestCase):
         from acquisition_sdk._internal.lidar.LidarAcquisitionProcess import LidarAcquisitionProcess
         from model.utils.UiTelemetry import UiStatusPublisher
         output = queue.Queue()
-        state = SimpleNamespace(ui_status=UiStatusPublisher(output, "lidar"),
-                                active_directions=["left"], lidar_disconnected=False)
+        state = Mock(ui_status=UiStatusPublisher(output, "lidar"), active_directions=["left"], lidar_disconnected=False)
         LidarAcquisitionProcess._publish_ui_status(state, 0, force=True)
         self.assertTrue(output.get_nowait()["connected"])
         LidarAcquisitionProcess._publish_ui_status(state, 3, force=True)

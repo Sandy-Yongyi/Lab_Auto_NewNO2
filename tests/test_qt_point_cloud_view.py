@@ -14,7 +14,7 @@ class QtPointCloudViewTests(unittest.TestCase):
 
         cls.app = QApplication.instance() or QApplication([])
 
-    def test_default_and_reset_view_put_z_horizontal_y_vertical_and_x_reversed(self):
+    def test_default_and_reset_view_rotate_grid_with_y_vertical(self):
         from view.qt.point_cloud_view import QtPointCloudView
         view = QtPointCloudView()
         view.resize(800, 600)
@@ -24,11 +24,12 @@ class QtPointCloudViewTests(unittest.TestCase):
             if reset:
                 view.rotation_x, view.rotation_y = 35, 60
                 view.reset_camera()
+            self.assertEqual((45.0, 45.0), (view.rotation_x, view.rotation_y))
             origin, x, y, z = view.project_points(np.array([[0, 0, 0], [10, 0, 0], [0, 10, 0], [0, 0, 10]]))
-            self.assertAlmostEqual(x[0], origin[0], places=3)
+            self.assertLess(x[0], origin[0])
             self.assertLess(x[1], origin[1])
-            self.assertGreater(abs(z[0] - origin[0]), 0)
-            self.assertAlmostEqual(z[1], origin[1], places=3)
+            self.assertGreater(z[0], origin[0])
+            self.assertLess(z[1], origin[1])
             self.assertLess(y[1], origin[1])
             self.assertAlmostEqual(y[0], origin[0], places=3)
             self.assertLess((view.camera_matrix()[:3, :3] @ np.array([10, 0, 0]))[2], 0)

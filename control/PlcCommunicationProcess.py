@@ -5,13 +5,14 @@ import copy
 import math
 import queue
 import multiprocessing
+from multiprocessing.synchronize import Event
 from queue import Empty
 from typing import Any, cast
 from model.utils.LoggerUtil import check_and_rotate_log, logger
 from acquisition_sdk import PlcManager
 from model.utils.TomlLoader import TomlLoader
 from model.utils.FrameFifoConfig import get_frame_fifo_step_mm
-from model.utils.QueueUtil import DEFAULT_QUEUE_LIMITS
+from model.utils.QueueUtil import DEFAULT_QUEUE_LIMITS, DropOldestQueue
 from model.MovingFrameData import LIDAR_LIST_COUNT, ReceiveMovingFrameData, SendMovingFrameData
 from acquisition_sdk import FrameQueueManager
 from acquisition_sdk import BlockData
@@ -51,10 +52,21 @@ class PlcCommunicationProcess(multiprocessing.Process):
         self.pulse_queue = pulse_queue
         self.control_queue = control_queue
         self.device_enable_mask = 0
+        self.manual_chain_control = 0
+        self._manual_chain_direction_bit = 4
+        self.manual_chain_speed = 0
+        self.manual_chain_set_speed = 25
+        self.manual_chain_shutdown = multiprocessing.Event()
+        self.manual_chain_stop_sent = multiprocessing.Event()
+        self._manual_chain_sent_speed = None
+        self._manual_chain_stop_samples = 0
+        self._manual_chain_pulses = []
+        self._manual_chain_fault_stop = False
         self.machine_data_queue = machine_data_queue  # 用于 complete_workpiece 模式
         self.strategy_name = validate_strategy_name(strategy_name)
         self._heartbeat = ProcessHeartbeat(heartbeat, heartbeat_interval_s)
         self.ui_status = UiStatusPublisher(None, "plc")
+        self.lidar_status_queue: DropOldestQueue | None = None
 
         self.config_dir = os.path.join(os.getcwd(), "model", "tomls")
         self.plc_config_path = os.path.join(self.config_dir, "PlcConfig.toml")
@@ -88,7 +100,7 @@ class PlcCommunicationProcess(multiprocessing.Process):
         self.txt_replay_queue_limit = DEFAULT_QUEUE_LIMITS["txt_frames"]
         self.txt_replay_applied_fifo = None
         self.txt_replay_fault = ""
-        self.realtime_overflow = None
+        self.realtime_overflow: Event | None = None
         self.realtime_queue_fault = ""
         self._txt_replay_empty_frames: dict[str, AxisFrameData] = {}
         self.pulse_history = []
@@ -382,7 +394,12 @@ class PlcCommunicationProcess(multiprocessing.Process):
             self._process_lidar_status_update()
             if not self._handle_realtime_queue_overflow():
                 self._process_pending_scan_data()
+            self._protect_manual_chain()
             self._update_enable_value()
+            stopping_chain = self.manual_chain_shutdown.is_set()
+            if stopping_chain:
+                self.manual_chain_control &= ~2
+                self.manual_chain_speed = 0
             check_and_rotate_log()
             # 处理数据发送，发送给PLC
             self._handle_realtime_queue_overflow()
@@ -392,6 +409,9 @@ class PlcCommunicationProcess(multiprocessing.Process):
                 logger.debug(f"moving now send moving_frame {moving_frame}")
                 try:
                     self.plc.send_frame(moving_frame)
+                    self._manual_chain_sent_speed = moving_frame.ChainSpeed
+                    if stopping_chain:
+                        self.manual_chain_stop_sent.set()
                 except OSError:
                     if is_continuous_bidirectional_mode(self.strategy_name):
                         self.pulse_queue.put({"pulse": -999, "fifo": 0, "status": "stopped"})
@@ -460,6 +480,7 @@ class PlcCommunicationProcess(multiprocessing.Process):
                     self.plc_data = ReceiveMovingFrameData()
                 else:
                     self.plc_data = self.plc.scan(self.connection_type)
+                    self._record_manual_chain_feedback()
                 logger.info(f"continuous_bidirectional_mode: Status={self.plc_data.Status}, Operate={self.plc_data.Operate}, "
                             f"HeartBeat={self.plc_data.HeartBeat}, AxisList={self.plc_data.AxisList}")
                 self._publish_ui_status(connected=True)
@@ -487,6 +508,7 @@ class PlcCommunicationProcess(multiprocessing.Process):
             else:
                 # 接收并处理PLC数据
                 self.plc_data = self.plc.scan(self.connection_type)
+                self._record_manual_chain_feedback()
                 chaincountcm = self._pulse_to_chaincountcm(self.plc_data.ChainPulse)
                 setattr(self.plc_data, "ChainCountCM", chaincountcm)
                 self._update_chain_status(chaincountcm, self.plc_data.ChainPulse)
@@ -520,6 +542,13 @@ class PlcCommunicationProcess(multiprocessing.Process):
     def _publish_ui_status(self, connected: bool, force: bool = False):
         if not connected:
             self.device_enable_mask = 0
+            self.manual_chain_control = 0
+            self._manual_chain_direction_bit = 4
+            self.manual_chain_speed = 0
+            self._manual_chain_sent_speed = None
+            self._manual_chain_stop_samples = 0
+            self._manual_chain_pulses = []
+            self._manual_chain_fault_stop = False
         publisher = getattr(self, "ui_status", None)
         if publisher is None or not publisher.is_due(force):
             return
@@ -535,6 +564,11 @@ class PlcCommunicationProcess(multiprocessing.Process):
             task=task,
             pulse=int(getattr(data, "ChainPulse", 0) or 0),
             chain_speed_mm_s=float(getattr(data, "ChainSpeed", 0) or 0),
+            manual_chain_control=getattr(self, "manual_chain_control", 0),
+            manual_chain_set_speed=getattr(self, "manual_chain_set_speed", 25),
+            manual_chain_sent_speed=getattr(self, "_manual_chain_sent_speed", None),
+            chain_stopped=PlcCommunicationProcess._manual_chain_is_stopped(self) if connected else None,
+            plc_generation=getattr(self, "plc_connection_generation", None),
             plc_status=int(data.Status) if data is not None and hasattr(data, "Status") else None,
             all_devices_safe=PlcCommunicationProcess._all_devices_at_safe(self) if connected else False,
             lidar_status=getattr(self, "lidar_status", 0),
@@ -1161,6 +1195,61 @@ class PlcCommunicationProcess(multiprocessing.Process):
             pass
         return cleared_count
 
+    def _record_manual_chain_feedback(self) -> None:
+        if self._manual_chain_stop_samples:
+            self._manual_chain_stop_samples -= 1
+        self._manual_chain_pulses.append(self.plc_data.ChainPulse)
+        if len(self._manual_chain_pulses) > 5:
+            self._manual_chain_pulses.pop(0)
+
+    def _manual_chain_is_stopped(self) -> bool:
+        history = getattr(self, "_manual_chain_pulses", ())
+        return (not getattr(self, "_manual_chain_stop_samples", 0) and len(history) == 5 and len(set(history)) == 1
+                and getattr(getattr(self, "plc_data", None), "ChainSpeed", None) == 0)
+
+    def _stop_manual_chain(self) -> None:
+        if self.manual_chain_control & 2:
+            self.manual_chain_control &= ~2
+            self._manual_chain_stop_samples = 5
+
+    def _protect_manual_chain(self) -> None:
+        if self.manual_chain_control & 1 and not self.plc_data.Status & 1:
+            self._manual_chain_fault_stop = True
+        if self._manual_chain_fault_stop:
+            self._stop_manual_chain()
+            self.manual_chain_speed = 0
+            if self._manual_chain_is_stopped():
+                self.manual_chain_control = 0
+                self._manual_chain_fault_stop = False
+
+    def _apply_manual_chain_command(self, command: dict) -> None:
+        if self.simulation_mode or command.get("plc_generation") != self.plc_connection_generation:
+            return
+        action = command["manual_chain_action"]
+        moving = bool(self.manual_chain_control & 2)
+        if action not in ("stop", "close") and (self._manual_chain_fault_stop or not self.plc_data.Status & 1):
+            return
+        if action == "open" and not self.manual_chain_control & 1:
+            self.manual_chain_control = 1 | self._manual_chain_direction_bit
+            self.manual_chain_speed = self.manual_chain_set_speed
+        elif action == "stop" and moving:
+            self._stop_manual_chain()
+        elif action == "close" and not moving and self._manual_chain_is_stopped():
+            self.manual_chain_control = 0
+            self.manual_chain_speed = 0
+        elif action == "set_speed" and self.manual_chain_control & 1:
+            speed = command.get("manual_chain_speed")
+            if type(speed) is int and 8 <= speed <= 100:  # 0.5 至 6 m/min 换算为整数 mm/s。
+                self.manual_chain_set_speed = speed
+                self.manual_chain_speed = speed
+        elif self.manual_chain_control & 1 and not moving:
+            if action in ("select_forward", "select_reverse"):
+                self._manual_chain_direction_bit = 4 if action == "select_forward" else 0
+                self.manual_chain_control = 1 | self._manual_chain_direction_bit
+            elif action in ("forward", "reverse") and self._manual_chain_is_stopped():
+                self._manual_chain_direction_bit = 4 if action == "forward" else 0
+                self.manual_chain_control = 3 | self._manual_chain_direction_bit
+
     def _update_enable_value(self):
         try:
             while not self.control_queue.empty():
@@ -1168,6 +1257,10 @@ class PlcCommunicationProcess(multiprocessing.Process):
                 logger.info(f"control_queue recv: {msg}")
                 if not isinstance(msg, dict):
                     logger.warning("control_queue msg is not dict, skipped")
+                    continue
+
+                if "manual_chain_action" in msg:
+                    self._apply_manual_chain_command(msg)
                     continue
 
                 if "device_enable_mask" in msg:
@@ -1261,6 +1354,8 @@ class PlcCommunicationProcess(multiprocessing.Process):
         else:
             planner = self.frame_by_frame_motion_planner
         frame = planner.build_moving_frame(self)
+        frame.ChainControl = getattr(self, "manual_chain_control", 0)
+        frame.ChainSpeed = getattr(self, "manual_chain_speed", 0)
         for lidar, count in zip(frame.LidarList, self.lidar_occlusion_counts, strict=True):
             lidar.OcclPointCount = min(count, 32767)  # PLC 字段为有符号 Int16。
         return frame

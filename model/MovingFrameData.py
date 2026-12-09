@@ -45,7 +45,7 @@ class SendMovingFrameData(PlcFrame):
     ChainControl: Annotated[int, Int16()] = 0  # 链条控制位：bit0=使能链条控制权，bit1=链条运行，bit2=链条正转
     ChainSpeed: Annotated[int, Int16()] = 0    # 链条速度
     HeartBeat: Annotated[int, Int16()] = 0     # 心跳递增：最大值30000 重置0
-    Status: Annotated[int, Int16()] = 0        # bit0=粉房有工件数据
+    Status: Annotated[int, Int16()] = 0        # bit0=粉房有工件数据, bit1=粉房前门开, bit2=粉房后门开
     LidarList: Annotated[list[LidarData], Repeat(LIDAR_LIST_COUNT)] = field(default_factory=create_Lidar_list)
     AxisList: Annotated[list[AxisData], Repeat(AXIS_LIST_COUNT)] = field(default_factory=create_axis_list)
 

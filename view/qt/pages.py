@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QCheckBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QProgressBar, QScrollArea, QSizePolicy, QTabWidget, QVBoxLayout, QWidget
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtWidgets import QButtonGroup, QCheckBox, QDoubleSpinBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QProgressBar, QScrollArea, QSizePolicy
+from PySide6.QtWidgets import QTabWidget, QVBoxLayout, QWidget
 
 from model.telemetry.UiState import UiState
 from model.motionplan.motionutil.DeviceEnableHelper import validate_enable_transition
@@ -145,6 +146,177 @@ class RealtimeControlPage(QWidget):
             badge.set_status(f"{name} · {detail}" if detail else name, bool(device and device.online))
 
 
+class ChainControlPanel(Panel):
+    def __init__(self, controller, reference_buttons):
+        super().__init__("链条控制")
+        title_item = self.content_layout.itemAt(0)
+        title_label = title_item.widget() if title_item is not None else None
+        if isinstance(title_label, QLabel):
+            title_label.setStyleSheet(f"font-weight: 700; color: {theme.CYAN};")
+        self.controller = controller
+        self._control = 0
+        self._online = False
+        self._servo_ready = False
+        self._stopped = None
+        self._direction = "forward"
+        self._set_speed = 25
+        self._sent_speed = None
+        self.open_button = ControlButton("开")
+        self.close_button = ControlButton("关")
+        self._link_button_pair(self, self.open_button, self.close_button)
+        self.hint = QLabel()
+        self.hint.setWordWrap(True)
+        authority = QHBoxLayout()
+        self.authority_label = QLabel("链条控制权：")
+        authority.addWidget(self.authority_label)
+        authority.addWidget(self.hint, 1)
+
+        self.forward_button = ControlButton("正向")
+        self.reverse_button = ControlButton("反向")
+        self.direction_buttons = self._button_pair(self.forward_button, self.reverse_button)
+        self.speed = QDoubleSpinBox()
+        self.speed.setDecimals(2)
+        self.speed.setRange(0.5, 6.0)
+        self.speed.setValue(self._set_speed * 0.06)
+        self.speed.setMaximumWidth(theme.ui_px(124))
+        self.speed.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
+        self.speed.setStyleSheet(f"QDoubleSpinBox {{ background: {theme.PANEL}; }} QLineEdit {{ background: transparent; border: none; }}")
+        self.speed.valueChanged.connect(self._sync)
+        self.confirm_speed_button = ControlButton("链速确认修改")
+        self.sent_speed_hint = QLabel()
+        self.sent_speed_hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.run_button = ControlButton("链条运行")
+        self.stop_button = ControlButton("链条停止")
+        self.motion_buttons = self._button_pair(self.run_button, self.stop_button)
+        speed_entry = QWidget()
+        speed_entry.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        speed_entry.setStyleSheet(f"background-color: {theme.PANEL};")
+        speed_entry.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        controls = QHBoxLayout(speed_entry)
+        controls.setContentsMargins(0, 0, theme.ui_px(8), 0)
+        controls.setSpacing(theme.ui_px(8))
+        controls.addWidget(QLabel("链速："))
+        controls.addWidget(self.speed, 3)
+        controls.addWidget(QLabel("m/min"))
+        controls.addStretch(1)
+        self.grid = QGridLayout()
+        self.grid.setHorizontalSpacing(0)
+        self.grid.setVerticalSpacing(theme.ui_px(10))
+        self.grid.setColumnMinimumWidth(2, theme.ui_px(20))
+        self.grid.addWidget(self.open_button, 0, 0)
+        self.grid.addWidget(self.close_button, 0, 1)
+        self.grid.addLayout(authority, 0, 3)
+        self.grid.addWidget(speed_entry, 1, 0)
+        self.grid.addWidget(self.confirm_speed_button, 1, 1)
+        self.grid.addWidget(self.sent_speed_hint, 1, 3)
+        self.grid.addWidget(self.direction_buttons, 2, 0, 1, 2)
+        self.grid.addWidget(self.motion_buttons, 2, 3)
+        self.content_layout.addLayout(self.grid)
+        self._reference_buttons = reference_buttons
+        for button in reference_buttons:
+            button.installEventFilter(self)
+        self._align_columns()
+        self.open_button.clicked.connect(lambda: self._send("open"))
+        self.close_button.clicked.connect(lambda: self._send("close"))
+        self.forward_button.clicked.connect(lambda: self._select_direction("forward"))
+        self.reverse_button.clicked.connect(lambda: self._select_direction("reverse"))
+        self.confirm_speed_button.clicked.connect(lambda: self._send("set_speed", self._speed_mm_s()))
+        self.run_button.clicked.connect(lambda: self._send(self._direction))
+        self.stop_button.clicked.connect(lambda: self._send("stop"))
+        self._sync()
+
+    def _button_pair(self, first, second) -> QWidget:
+        pair = QWidget()
+        layout = QHBoxLayout(pair)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self._link_button_pair(pair, first, second)
+        layout.addWidget(first, 1)
+        layout.addWidget(second, 1)
+        return pair
+
+    @staticmethod
+    def _link_button_pair(parent, first, second) -> None:
+        group = QButtonGroup(parent)
+        for button in (first, second):
+            button.setCheckable(True)
+            button.setStyleSheet(f"QPushButton:checked {{ background: #12613f; border-color: {theme.GREEN}; color: #ffffff; }}")
+            group.addButton(button)
+
+    def eventFilter(self, watched, event):
+        if watched in self._reference_buttons and event.type() == QEvent.Type.Resize:
+            self._align_columns()
+        return super().eventFilter(watched, event)
+
+    def _align_columns(self) -> None:
+        left, right = self._reference_buttons
+        half_left = left.width() // 2
+        self.grid.setColumnStretch(0, max(1, half_left))
+        self.grid.setColumnStretch(1, max(1, left.width() - half_left))
+        self.grid.setColumnStretch(3, max(1, right.width()))
+
+    def apply_state(self, state: UiState, available: bool) -> None:
+        self._online = available and state.plc_connection_generation is not None
+        self._servo_ready = any(device.name == "伺服" and device.online for device in state.devices)
+        self._control = state.manual_chain_control if self._online else 0
+        self._stopped = state.chain_stopped
+        self._set_speed = state.manual_chain_set_speed
+        self._sent_speed = state.manual_chain_sent_speed
+        if self._control & 1:
+            self._direction = "forward" if self._control & 4 else "reverse"
+        elif not self._online:
+            self._direction = "forward"
+        self._sync()
+
+    def _sync(self) -> None:
+        owned = bool(self._control & 1)
+        running = bool(self._control & 2)
+        can_edit = self._online and self._servo_ready and owned and not running
+        (self.open_button if owned else self.close_button).setChecked(True)
+        (self.forward_button if self._direction == "forward" else self.reverse_button).setChecked(True)
+        (self.run_button if running else self.stop_button).setChecked(True)
+        self.open_button.setEnabled(self._online and self._servo_ready and not owned)
+        self.close_button.setEnabled(self._online and owned and not running and self._stopped is True)
+        self.direction_buttons.setEnabled(can_edit)
+        can_set_speed = self._online and self._servo_ready and owned
+        self.speed.setEnabled(can_set_speed)
+        self.confirm_speed_button.setEnabled(can_set_speed and self._speed_mm_s() != self._set_speed)
+        self.run_button.setEnabled(can_edit and self._stopped is True and self._set_speed > 0)
+        self.stop_button.setEnabled(self._online and running)
+        speed_text = "当前下发链速待通讯" if self._sent_speed is None else f"当前下发链速为 {self._sent_speed * 0.06:.2f} m/min"
+        self.sent_speed_hint.setText(speed_text)
+        self.sent_speed_hint.setToolTip(speed_text)
+        if not self._online:
+            self.hint.setText("等待 PLC 通讯")
+        elif not self._servo_ready:
+            self.hint.setText("伺服异常，正在停止链条，停稳后关闭控制权" if owned else "伺服异常，链条控制权已关闭")
+        elif not owned:
+            self.hint.setText("控制权请求已关闭")
+        elif running:
+            self.hint.setText("控制权请求已开启，已请求链条运行")
+        elif self._stopped is not True:
+            self.hint.setText("控制权请求已开启，等待 PLC 确认链条停止")
+        else:
+            self.hint.setText("控制权请求已开启，PLC 链条已停止")
+
+    def _speed_mm_s(self) -> int:
+        hundredths = round(self.speed.value() * 100)
+        return (hundredths + 3) // 6  # 1 mm/s = 0.06 m/min，半单位向上取整。
+
+    def _select_direction(self, direction: str) -> None:
+        self._direction = direction
+        self._send(f"select_{direction}")
+
+    def _send(self, action: str, speed: int = 0) -> None:
+        self._sync()
+        try:
+            if action in ("open", "forward", "reverse", "set_speed") and not authorize(self, self.controller):
+                return
+            self.controller.set_manual_chain_control(action, speed)
+        except Exception as exc:
+            self.hint.setText(str(exc))
+
+
 class DeviceControlPage(QWidget):
     DEVICE_NAMES = ("左侧内外顶", "左侧内外底", "左侧二维", "右侧内外顶", "右侧内外底", "右侧二维")
 
@@ -186,6 +358,8 @@ class DeviceControlPage(QWidget):
             self.device_grid.addWidget(button, index % 3 + 2, index // 3)
         panel.content_layout.addLayout(self.device_grid)
         layout.addWidget(panel)
+        self.chain_control_panel = ChainControlPanel(controller, (self.device_buttons[0], self.device_buttons[3]))
+        layout.addWidget(self.chain_control_panel)
         layout.addStretch(1)
         self._sync()
 
@@ -239,6 +413,7 @@ class DeviceControlPage(QWidget):
         self._pc_auto_mode = state.pc_auto_mode
         self._all_safe = state.all_devices_safe
         self._available = state.running and not state.stopping and any(d.name == "PLC" and d.online for d in state.devices)
+        self.chain_control_panel.apply_state(state, self._available)
         mask = state.device_enable_mask if self._available else 0
         if mask != self._last_mask or not self._available:
             self._last_mask = mask
