@@ -48,7 +48,7 @@ def build_controller(*, control_type=2, data_path=None, data_name=None) -> Contr
     )
 
 
-def main(*, control_type=2, data_path=None, data_name=None) -> int:
+def main(*, control_type=2, data_path=None, data_name=None, release_date=None) -> int:
     args = parse_launch_arguments(sys.argv[1:], control_type=control_type, data_path=data_path, data_name=data_name)
     prepare_environment()
     from PySide6.QtWidgets import QApplication
@@ -58,7 +58,7 @@ def main(*, control_type=2, data_path=None, data_name=None) -> int:
     app = QApplication.instance() or QApplication(sys.argv)
     controller = build_controller(control_type=args.control_type, data_path=args.data_path, data_name=args.data_name)
     bridge = QtUiBridge(controller)
-    window = IndustrialMainWindow(controller, bridge)
+    window = IndustrialMainWindow(controller, bridge, release_date=release_date)
     window.showMaximized()
     bridge.start()
     return app.exec()

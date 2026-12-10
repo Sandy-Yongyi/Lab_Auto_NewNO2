@@ -7,13 +7,14 @@ from model.runtime.app_bootstrap import prepare_environment
 
 # 开发调试只需修改这里，然后直接运行 main.py；交付时保持 CONTROL_TYPE = 2。
 CONTROL_TYPE = 2  # 1=TXT显示并联调PLC，2=实时采数与运动，3=只导入TXT画图
-DATA_PATH = r"D:\Code\Lab_Auto\data\points"  # TXT文件或目录；仅方式1/3使用
+RELEASE_DATE = "2026-12-10"  # 打包前手动填写，格式为 YYYY-MM-DD。
+DATA_PATH = r"D:\draw_points\robot_auto"  # TXT文件或目录；仅方式1/3使用
 DATA_NAME = None  # 目录内的数据集名称，例如 "sample.txt"；None为自动查找
 
 
 def qt_main():
     from model.runtime.qt_main import main as run_qt
-    return run_qt(control_type=CONTROL_TYPE, data_path=DATA_PATH, data_name=DATA_NAME)
+    return run_qt(control_type=CONTROL_TYPE, data_path=DATA_PATH, data_name=DATA_NAME, release_date=RELEASE_DATE)
 
 
 def is_already_running():

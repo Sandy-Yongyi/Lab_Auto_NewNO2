@@ -18,6 +18,15 @@ class FakeController:
 
 
 class IndustrialMainWindowTests(unittest.TestCase):
+    def test_native_title_bar_shows_icon_and_configured_date(self):
+        from view.qt.main_window import IndustrialMainWindow
+
+        window = IndustrialMainWindow(FakeController(), release_date="2026-12-09")
+
+        self.assertFalse(window.windowIcon().isNull())
+        self.assertEqual("JOIHEY · 智能喷涂控制中心 · 2026-12-09", window.windowTitle())
+        window.close()
+
     def test_manual_chain_defaults_and_keeps_stop_available(self):
         from dataclasses import replace
         from unittest.mock import Mock

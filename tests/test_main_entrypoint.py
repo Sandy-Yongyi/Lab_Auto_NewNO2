@@ -10,10 +10,10 @@ from unittest.mock import patch
 class MainEntrypointTests(unittest.TestCase):
     def test_code_settings_in_main_are_forwarded_to_qt_startup(self):
         import main
-        with patch.multiple(main, CONTROL_TYPE=3, DATA_PATH=r"D:\clouds", DATA_NAME="sample.txt", create=True), \
+        with patch.multiple(main, CONTROL_TYPE=3, DATA_PATH=r"D:\clouds", DATA_NAME="sample.txt", RELEASE_DATE="2026-12-09", create=True), \
                 patch("model.runtime.qt_main.main", return_value=17) as start:
             self.assertEqual(17, main.qt_main())
-        start.assert_called_once_with(control_type=3, data_path=r"D:\clouds", data_name="sample.txt")
+        start.assert_called_once_with(control_type=3, data_path=r"D:\clouds", data_name="sample.txt", release_date="2026-12-09")
 
     def test_qt_controller_uses_project_configuration_from_another_working_directory(self):
         from model.runtime.qt_main import build_controller

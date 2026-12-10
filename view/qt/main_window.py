@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import QTimer, Qt
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow, QScrollArea, QStackedWidget, QVBoxLayout, QWidget
 
+from model.runtime.app_bootstrap import application_directory
 from model.telemetry.UiState import UiState
 from view.qt.pages import DeviceConfigurationPage, RealtimeControlPage, DeviceControlPage
 from view.qt.lidar_status_page import LidarStatusPage
@@ -11,10 +15,11 @@ from view.qt.auth import authorize
 
 
 class IndustrialMainWindow(QMainWindow):
+    TITLE = "JOIHEY · 智能喷涂控制中心"
     ROUTES = ("realtime", "device_control", "configuration", "lidar_status")
     ROUTE_LABELS = ("实时控制", "设备控制", "设备配置", "激光状态")
 
-    def __init__(self, controller, bridge=None, parent=None):
+    def __init__(self, controller, bridge=None, parent=None, *, release_date=None):
         super().__init__(parent)
         self.controller = controller
         self.bridge = bridge
@@ -23,7 +28,13 @@ class IndustrialMainWindow(QMainWindow):
         self._close_authorized = False
         self._last_header = None
         self._last_alarm_text = None
-        self.setWindowTitle("JOIHEY · 智能喷涂控制中心")
+        self.setWindowTitle(f"{self.TITLE} · {release_date}" if release_date else self.TITLE)
+        icon_path = Path("data") / "picture" / "junhe.ico"
+        for root in (application_directory(), Path(__file__).resolve().parents[2]):
+            candidate = root / icon_path
+            if candidate.is_file():
+                self.setWindowIcon(QIcon(str(candidate)))
+                break
         control_type = getattr(controller, "control_type", 2)
         if control_type in (1, 3):
             self.setWindowTitle(self.windowTitle() + (" · 开发调试：TXT 联调 PLC" if control_type == 1 else " · 开发调试：只画图"))
@@ -43,7 +54,7 @@ class IndustrialMainWindow(QMainWindow):
         layout.setSpacing(ui_px(10))
 
         header = QHBoxLayout()
-        brand = QLabel("◆  JOIHEY · 智能喷涂控制中心")
+        brand = QLabel(f"◆  {self.TITLE}")
         brand.setStyleSheet(f"font-weight: 700; font-size: {ui_px(17)}px; color: {CYAN};")
         header.addWidget(brand)
         header.addStretch(1)
