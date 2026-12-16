@@ -20,7 +20,7 @@
 
 解压整个包，使用匹配的Python和第三方运行依赖，再运行 `python main.py`。本机已装依赖的验收环境与requirements范围差异见包内SDK_USAGE.md；依赖未捆绑，不能仅复制pyd到没有依赖的机器就运行。
 
-上层开发从 `acquisition_sdk` 获取底层算法、进程和数据类型。报文使用 `model.MovingFrameData`，分枪使用 `model.gun_distributors`；其余公开工具、界面、控制和运动源码可直接查看和修改。配置仍为 `model/tomls`。
+上层开发从 `acquisition_sdk` 获取底层算法、进程和数据类型。报文使用 `model.MovingFrameData`，分枪使用 `model.motionplan.complete_workpiece.gun_distributors`；其余公开工具、界面、控制和运动源码可直接查看和修改。配置仍为 `model/tomls`。
 
 版本号通过 `acquisition_sdk.__version__` 查询，文件模块名不随版本改变。更新前退出应用和全部工作进程，备份旧pyd/pyi；替换匹配文件，保留项目定制源码和现场配置，再重启。回退时成对恢复旧pyd/pyi。不支持运行中热替换。
 

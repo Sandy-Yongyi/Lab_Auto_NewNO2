@@ -15,7 +15,7 @@ class QtPointCloudViewTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_default_and_reset_view_rotate_grid_with_y_vertical(self):
-        from view.qt.point_cloud_view import QtPointCloudView
+        from view.point_cloud_view import QtPointCloudView
         view = QtPointCloudView()
         view.resize(800, 600)
         points = np.array([[10, 20, 30], [40, 50, 60]], dtype=np.float32)
@@ -37,7 +37,7 @@ class QtPointCloudViewTests(unittest.TestCase):
         np.testing.assert_array_equal(points, view.points)
 
     def test_reference_grid_uses_visible_xz_ground_plane(self):
-        from view.qt.point_cloud_view import QtPointCloudView
+        from view.point_cloud_view import QtPointCloudView
         view = QtPointCloudView()
         view.set_points(np.array([[10, 20, 30], [40, 50, 60]], dtype=np.float32))
         vertices = view.grid_vertices()
@@ -49,7 +49,7 @@ class QtPointCloudViewTests(unittest.TestCase):
         self.assertGreater(np.ptp(pixels[:, 1]), 0)
 
     def test_display_uses_visible_cool_colors_even_when_txt_contains_warm_rgb(self):
-        from view.qt.point_cloud_view import QtPointCloudView
+        from view.point_cloud_view import QtPointCloudView
 
         view = QtPointCloudView()
         view.set_points(np.array([[0, 0, 0, 255, 0, 0], [100, 20, 30, 255, 128, 0]], dtype=np.float32))
@@ -61,7 +61,7 @@ class QtPointCloudViewTests(unittest.TestCase):
         self.assertTrue(np.all(view.colors[:, 0] < 0.35))
 
     def test_x_gradient_has_clear_depth_contrast_and_is_independent_of_yz(self):
-        from view.qt.point_cloud_view import QtPointCloudView
+        from view.point_cloud_view import QtPointCloudView
         points = np.array([[-100, 0, 0], [-100, 1000, -1000], [0, 0, 0], [100, 0, 0]], dtype=np.float32)
         colors = QtPointCloudView._resolve_colors(points)
         np.testing.assert_allclose(colors[0], colors[1])
@@ -74,7 +74,7 @@ class QtPointCloudViewTests(unittest.TestCase):
         np.testing.assert_allclose(constant[0], constant[1])
 
     def test_clear_removes_scene_arrays(self):
-        from view.qt.point_cloud_view import QtPointCloudView
+        from view.point_cloud_view import QtPointCloudView
 
         view = QtPointCloudView()
         view.set_points(np.array([[1, 2, 3]], dtype=np.float32))
@@ -85,7 +85,7 @@ class QtPointCloudViewTests(unittest.TestCase):
 
     def test_block_data_boxes_generate_all_three_region_types(self):
         from acquisition_sdk._internal.formats.complete_workpiece.BlockDataFormat import BlockData, OutsideData, InsideData, SubInsideData, JigData
-        from view.qt.point_cloud_view import QtPointCloudView
+        from view.point_cloud_view import QtPointCloudView
         block = BlockData(
             outside_data=[OutsideData(0, 10, 0, 20, 0, 30)],
             inside_data=[InsideData(1, [SubInsideData(1, 1, 9, 2, 18, 3, 27)])],
@@ -100,13 +100,13 @@ class QtPointCloudViewTests(unittest.TestCase):
         self.assertEqual((0, 3), view.box_vertices.shape)
 
     def test_dictionary_box_format_remains_supported(self):
-        from view.qt.point_cloud_view import QtPointCloudView
+        from view.point_cloud_view import QtPointCloudView
         view = QtPointCloudView()
         view.set_boxes({"outside_data": {"x_min": 0, "x_max": 10, "y_min": 0, "y_max": 20, "z_min": 0, "z_max": 30}})
         self.assertEqual((24, 3), view.box_vertices.shape)
 
     def test_new_frame_preserves_user_camera_and_fit_contains_large_coordinates(self):
-        from view.qt.point_cloud_view import QtPointCloudView
+        from view.point_cloud_view import QtPointCloudView
         view = QtPointCloudView()
         points = np.array([[12000, 20000, 30000], [14000, 22000, 34000]], dtype=np.float32)
         view.set_points(points)
@@ -121,7 +121,7 @@ class QtPointCloudViewTests(unittest.TestCase):
         self.assertEqual(0.3, view.pan_x)
 
     def test_empty_scene_has_grid_and_fit_view_requests_repaint(self):
-        from view.qt.point_cloud_view import QtPointCloudView
+        from view.point_cloud_view import QtPointCloudView
         view = QtPointCloudView()
         self.assertGreater(len(view.grid_vertices()), 0)
         self.assertTrue(np.isfinite(view.camera_matrix()).all())
@@ -130,7 +130,7 @@ class QtPointCloudViewTests(unittest.TestCase):
 
     def test_pick_changes_rotation_center_without_moving_projected_cloud(self):
         from PySide6.QtCore import QPointF
-        from view.qt.point_cloud_view import QtPointCloudView
+        from view.point_cloud_view import QtPointCloudView
         view = QtPointCloudView()
         view.resize(800, 600)
         view.set_points(np.array([[0, 0, -100], [0, 0, 100]], dtype=np.float32))
@@ -143,7 +143,7 @@ class QtPointCloudViewTests(unittest.TestCase):
 
     def test_pick_ignores_empty_space_and_hidden_cloud(self):
         from PySide6.QtCore import QPointF
-        from view.qt.point_cloud_view import QtPointCloudView
+        from view.point_cloud_view import QtPointCloudView
         view = QtPointCloudView()
         view.resize(800, 600)
         view.set_points(np.array([[0, 0, 0]], dtype=np.float32))
@@ -153,7 +153,7 @@ class QtPointCloudViewTests(unittest.TestCase):
 
     def test_pick_selects_front_point_when_projected_positions_overlap(self):
         from PySide6.QtCore import QPointF
-        from view.qt.point_cloud_view import QtPointCloudView
+        from view.point_cloud_view import QtPointCloudView
         view = QtPointCloudView()
         view.resize(800, 600)
         view.set_points(np.array([[-10, 0, 0], [10, 0, 0]], dtype=np.float32))
@@ -164,7 +164,7 @@ class QtPointCloudViewTests(unittest.TestCase):
     def test_double_click_can_pick_point_after_first_processing_chunk(self):
         from types import SimpleNamespace
         from PySide6.QtCore import QPointF, Qt
-        from view.qt.point_cloud_view import QtPointCloudView
+        from view.point_cloud_view import QtPointCloudView
         view = QtPointCloudView()
         view.resize(800, 600)
         points = np.zeros((65537, 3), dtype=np.float32)
@@ -179,7 +179,7 @@ class QtPointCloudViewTests(unittest.TestCase):
         np.testing.assert_allclose(view.scene_center, points[-1])
 
     def test_paint_submits_grid_and_points_with_camera_projection(self):
-        from view.qt.point_cloud_view import QtPointCloudView
+        from view.point_cloud_view import QtPointCloudView
         from OpenGL import GL
         view = QtPointCloudView()
         view.set_points(np.array([[100, 200, 300], [400, 500, 600]], dtype=np.float32))

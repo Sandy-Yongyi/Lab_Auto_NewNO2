@@ -3,13 +3,13 @@ import sys
 import queue
 import numpy as np
 import multiprocessing
-from acquisition_sdk import BlockData, DataFindBlocks, DataPartitionWholeCloud
-from model.utils.TomlLoader import TomlLoader
-from model.utils.LidarDirectionUtil import SIDE_DIRECTIONS
-from model.utils.WorkpieceOriginUtil import get_origin_side, transform_points_for_origin
 from model.utils.LoggerUtil import logger
+from model.utils.TomlLoader import TomlLoader
 from model.utils.LoggerUtil import check_and_rotate_log
 from model.utils.ProcessHeartbeat import ProcessHeartbeat
+from model.utils.LidarDirectionUtil import SIDE_DIRECTIONS
+from acquisition_sdk import BlockData, DataFindBlocks, DataPartitionWholeCloud
+from model.utils.WorkpieceOriginUtil import get_origin_side, transform_points_for_origin
 
 
 class DataProcessingProcess(multiprocessing.Process):
@@ -21,8 +21,8 @@ class DataProcessingProcess(multiprocessing.Process):
         self.viz_queue = viz_queue
         self.config_dir = config_dir or (os.getcwd() + "\\model\\tomls")
         self._heartbeat = ProcessHeartbeat(heartbeat, heartbeat_interval_s)
-        self.process_config = TomlLoader.load(f"{self.config_dir}\\ProcessConfig.toml")
-        self.read_data_config = TomlLoader.load(f"{self.config_dir}\\ReadDataConfig.toml")
+        self.process_config = TomlLoader.load(os.path.join(self.config_dir, "ProcessConfig.toml"))
+        self.read_data_config = TomlLoader.load(os.path.join(self.config_dir, "ReadDataConfig.toml"))
         self.draw_type = int(self.read_data_config.get("draw_type", 1))
         self.shutdown_flag = False
         # 标准输出重定向
@@ -38,7 +38,7 @@ class DataProcessingProcess(multiprocessing.Process):
         if self.process_config["find_boundary_type"] == 3:
             self._partition_points = DataPartitionWholeCloud(self.process_config).process
         else:
-            legacy_processor = DataFindBlocks()
+            legacy_processor = DataFindBlocks(process_config=self.process_config)
             legacy_processor.process_config = self.process_config
             legacy_processor.find_y_plane = self.process_config["find_y_plane"]
             legacy_processor.max_jig_count = self.process_config.get("max_jig_count", 5)

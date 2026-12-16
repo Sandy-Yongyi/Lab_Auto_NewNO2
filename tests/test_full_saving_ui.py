@@ -10,7 +10,7 @@ import numpy as np
 
 from control.ControlCenter import ControlCenter
 from model.telemetry.RuntimeStateCollector import RuntimeStateCollector
-from view.qt.main_window import IndustrialMainWindow
+from view.main_window import IndustrialMainWindow
 
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -26,7 +26,7 @@ class FullEditionUiTests(unittest.TestCase):
         from PySide6.QtGui import QCloseEvent
         window = IndustrialMainWindow(SimpleNamespace())
         event = QCloseEvent()
-        with patch("view.qt.main_window.authorize", return_value=False):
+        with patch("view.main_window.authorize", return_value=False):
             window.closeEvent(event)
         self.assertFalse(event.isAccepted())
         self.assertFalse(window._close_pending)
@@ -38,7 +38,7 @@ class FullEditionUiTests(unittest.TestCase):
         window = IndustrialMainWindow(SimpleNamespace(stop=lambda: stopped.append(True)))
         window.apply_state(UiState(strategy_name="complete_workpiece", running=True))
         event = QCloseEvent()
-        with patch("view.qt.main_window.authorize", return_value=True):
+        with patch("view.main_window.authorize", return_value=True):
             window.closeEvent(event)
         self.assertFalse(event.isAccepted())
         self.assertTrue(window._close_pending)

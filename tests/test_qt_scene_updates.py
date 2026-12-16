@@ -17,7 +17,7 @@ class SceneUpdateTests(unittest.TestCase):
 
     def test_repeated_status_snapshots_do_not_upload_same_cloud_again(self):
         from model.telemetry.UiState import UiState
-        from view.qt.pages import RealtimeControlPage
+        from view.pages import RealtimeControlPage
         page = RealtimeControlPage(SimpleNamespace())
         state = UiState(strategy_name="complete_workpiece", points=np.ones((10, 3)))
         with patch.object(page.point_cloud_view, "set_points") as upload:
@@ -28,7 +28,7 @@ class SceneUpdateTests(unittest.TestCase):
     def test_empty_poll_keeps_scene_but_explicit_box_clear_removes_boxes(self):
         from control.ControlCenter import ControlCenter
         from model.telemetry.RuntimeStateCollector import RuntimeStateCollector
-        from view.qt.pages import RealtimeControlPage
+        from view.pages import RealtimeControlPage
         frames = queue.Queue()
         collector = RuntimeStateCollector(queue.Queue(), None, preview_voxel_mm=0)
         collector.set_visualization_queue(frames)
@@ -51,7 +51,7 @@ class SceneUpdateTests(unittest.TestCase):
 
     def test_completed_stop_clears_displayed_scene(self):
         from control.ControlCenter import ControlCenter
-        from view.qt.pages import RealtimeControlPage
+        from view.pages import RealtimeControlPage
         runtime = SimpleNamespace(poll=lambda: {"updated": False}, start_pipeline=lambda: None, stop_pipeline=lambda: [])
         center = ControlCenter(runtime, "complete_workpiece")
         runtime.poll = lambda: {"points": np.ones((10, 3)), "boxes": ["old"]}

@@ -14,7 +14,7 @@ class ObservabilityTests(unittest.TestCase):
 
     def test_many_alarms_do_not_force_controls_outside_minimum_window_height(self):
         from model.telemetry.UiState import UiState
-        from view.qt.main_window import IndustrialMainWindow
+        from view.main_window import IndustrialMainWindow
         window = IndustrialMainWindow(SimpleNamespace())
         alarms = tuple(f"PLC alarm {index}: " + "details " * 8 for index in range(100))
         window.apply_state(UiState(strategy_name="complete_workpiece", alarms=alarms))
@@ -40,9 +40,9 @@ class ObservabilityTests(unittest.TestCase):
         self.assertTrue(window.alarm_banner.isHidden())
 
     def test_runtime_and_bridge_errors_are_visible_and_clear_on_recovery(self):
-        from view.qt.QtUiBridge import QtUiBridge
+        from view.QtUiBridge import QtUiBridge
         from model.telemetry.UiState import UiState
-        from view.qt.main_window import IndustrialMainWindow
+        from view.main_window import IndustrialMainWindow
         bridge = QtUiBridge(SimpleNamespace())
         window = IndustrialMainWindow(SimpleNamespace(), bridge)
         state = UiState(strategy_name="complete_workpiece", alarms=("点云保存失败",))
@@ -57,7 +57,7 @@ class ObservabilityTests(unittest.TestCase):
     def test_log_polling_preserves_selection_and_tracks_bounded_snapshot(self):
         from PySide6.QtGui import QTextCursor
         from model.telemetry.UiState import LogEvent
-        from view.qt.widgets import RuntimeLogView
+        from view.widgets import RuntimeLogView
         page = RuntimeLogView()
         entries = tuple(LogEvent("INFO", f"event {i}") for i in range(3))
         page.apply_events(entries)
@@ -91,7 +91,7 @@ class ObservabilityTests(unittest.TestCase):
 
     def test_rolling_multiline_unicode_logs_match_the_latest_snapshot(self):
         from model.telemetry.UiState import LogEvent
-        from view.qt.widgets import RuntimeLogView
+        from view.widgets import RuntimeLogView
         page = RuntimeLogView()
         first = LogEvent("INFO", "开始 🟢\n采集就绪")
         second = LogEvent("ERROR", "保存故障")
@@ -102,7 +102,7 @@ class ObservabilityTests(unittest.TestCase):
 
     def test_realtime_page_only_shows_recent_events(self):
         from model.telemetry.UiState import LogEvent, UiState
-        from view.qt.pages import RealtimeControlPage
+        from view.pages import RealtimeControlPage
         page = RealtimeControlPage(SimpleNamespace())
         logs = tuple(LogEvent("INFO", f"event {i}", "stdout") for i in range(8))
         page.apply_state(UiState(strategy_name="complete_workpiece", logs=logs))
@@ -112,7 +112,7 @@ class ObservabilityTests(unittest.TestCase):
 
     def test_recent_prints_are_not_displaced_by_logger_or_system_events(self):
         from model.telemetry.UiState import LogEvent, UiState
-        from view.qt.pages import RealtimeControlPage
+        from view.pages import RealtimeControlPage
         page = RealtimeControlPage(SimpleNamespace())
         printed = tuple(LogEvent("INFO", f"print {i}", "stdout") for i in range(8))
         others = (LogEvent("INFO", "logger message", "logger"), LogEvent("WARNING", "authorization message", "authorization"), LogEvent("ERROR", "stderr message", "stderr")) * 4

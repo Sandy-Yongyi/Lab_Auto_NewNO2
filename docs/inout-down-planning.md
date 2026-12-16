@@ -1,10 +1,10 @@
 # 内外底 Y1/X1、Y2/X2 喷涂规划
 
-实现：model/motionplan/MotionInOutDownPlanning.py。Y 原点在下方，Y/X 均向正方向运动。设备 1/4 的 origin_pos=[1300,1600]，分别是 Y1/Y2 离地高度；保留各设备当前行程、速度与安全位置配置。
+实现：model/motionplan/frame_by_frame/MotionInOutDownPlanning.py。Y 原点在下方，Y/X 均向正方向运动。设备 1/4 的 origin_pos=[1300,1600]，分别是 Y1/Y2 离地高度；保留各设备当前行程、速度与安全位置配置。
 
 ## 结构
 
-MotionFrameByFramePlanning 仅在自动模式且设备开启时分发调用，接收轴命令，不接收或存储横梁结果。顶/底设备继承 motionutil/InOutFramePlanningBase，共用已验证的限位、反馈读取、首次/大幅 Y 调整等待、X 往复和异常关粉流程；各规划器实例的状态独立，按 SN 和机构编号保存。下梁检测仍属于私有 dataprocess 功能块。
+MotionFrameByFramePlanning 仅在自动模式且设备开启时分发调用，接收轴命令，不接收或存储横梁结果。顶/底设备继承 frame_by_frame/InOutFramePlanningBase，共用已验证的限位、反馈读取、首次/大幅 Y 调整等待、X 往复和异常关粉流程；各规划器实例的状态独立，按 SN 和机构编号保存。下梁检测仍属于私有 dataprocess 功能块。
 
 ## 搜索窗口
 

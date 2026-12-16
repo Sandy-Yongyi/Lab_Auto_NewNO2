@@ -10,7 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 class LayerTests(unittest.TestCase):
     def test_region_controls_only_show_for_complete_workpiece_strategy(self):
         from model.telemetry.UiState import UiState
-        from view.qt.pages import RealtimeControlPage
+        from view.pages import RealtimeControlPage
         page = RealtimeControlPage(SimpleNamespace(strategy_name="frame_by_frame"))
         self.assertFalse(page.layer_controls["points"].isHidden())
         self.assertTrue(all(page.layer_controls[key].isHidden() for key in ("outside", "inside", "jig")))
@@ -31,7 +31,7 @@ class LayerTests(unittest.TestCase):
                          jig_data=[JigData(1, 5, 6, 7, 8)])
 
     def test_region_colors_are_green_red_and_bright_yellow(self):
-        from view.qt.box_geometry import box_geometry
+        from view.box_geometry import box_geometry
         for layer, color in (("outside", (0, 1, 0)), ("inside", (1, 0, 0)), ("jig", (1, 1, 0))):
             with self.subTest(layer=layer):
                 vertices, colors = box_geometry(self.block(), {layer})
@@ -39,7 +39,7 @@ class LayerTests(unittest.TestCase):
                 np.testing.assert_allclose(colors, np.tile(color, (24, 1)))
 
     def test_region_toggles_filter_geometry_without_discarding_source(self):
-        from view.qt.point_cloud_view import QtPointCloudView
+        from view.point_cloud_view import QtPointCloudView
         view = QtPointCloudView()
         block = self.block()
         view.set_boxes(block)
@@ -55,7 +55,7 @@ class LayerTests(unittest.TestCase):
 
     def test_layer_choice_survives_new_frame_and_page_shows_point_count(self):
         from model.telemetry.UiState import UiState
-        from view.qt.pages import RealtimeControlPage
+        from view.pages import RealtimeControlPage
         page = RealtimeControlPage(SimpleNamespace())
         points = np.ones((123, 3))
         page.apply_state(UiState(strategy_name="complete_workpiece", points=points, boxes=self.block()))

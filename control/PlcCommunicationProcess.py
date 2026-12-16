@@ -5,30 +5,30 @@ import copy
 import math
 import queue
 import multiprocessing
-from multiprocessing.synchronize import Event
 from queue import Empty
 from typing import Any, cast
-from model.utils.LoggerUtil import check_and_rotate_log, logger
-from acquisition_sdk import PlcManager
-from model.utils.TomlLoader import TomlLoader
-from model.utils.FrameFifoConfig import get_frame_fifo_step_mm
-from model.utils.QueueUtil import DEFAULT_QUEUE_LIMITS, DropOldestQueue
-from model.MovingFrameData import LIDAR_LIST_COUNT, ReceiveMovingFrameData, SendMovingFrameData
-from acquisition_sdk import FrameQueueManager
 from acquisition_sdk import BlockData
+from acquisition_sdk import PlcManager
 from acquisition_sdk import AxisFrameData
-from model.gun_distributors.GunDistributor import GunDistributor
-from model.motionplan.MotionFrameByFramePlanning import MotionFrameByFramePlanning
-from model.motionplan.motionutil.DeviceEnableHelper import validate_enable_transition
-from model.utils.StrategyUtil import is_complete_workpiece_mode, is_continuous_bidirectional_mode, validate_strategy_name
-from model.utils.MachineConfigUtil import MACHINE_OFFSET_KEYS, get_machine_config_path, normalize_machine_config_offsets, normalize_machine_offset_values
-from model.motionplan.MotionCompleteWorkpiecePlanning import MotionCompleteWorkpiecePlanning
-from model.utils.ProcessHeartbeat import ProcessHeartbeat
+from multiprocessing.synchronize import Event
+from model.utils.TomlLoader import TomlLoader
+from acquisition_sdk import FrameQueueManager
+from model.telemetry.UiState import TaskState
 from model.utils.UiTelemetry import UiStatusPublisher
 from model.utils.UiTaskFeedback import build_task_summary
-from model.telemetry.UiState import TaskState
-from model.motionplan.ContinuousLidarScan import ContinuousLidarScan
-from model.motionplan.MotionContinuousBidirectionalPlanning import MotionContinuousBidirectionalPlanning
+from model.utils.ProcessHeartbeat import ProcessHeartbeat
+from model.utils.LoggerUtil import check_and_rotate_log, logger
+from model.utils.QueueUtil import DEFAULT_QUEUE_LIMITS, DropOldestQueue
+from model.motionplan.complete_workpiece.gun_distributors.GunDistributor import GunDistributor
+from model.motionplan.motionutil.DeviceEnableHelper import validate_enable_transition
+from model.motionplan.frame_by_frame.FrameSearchHelper import get_frame_fifo_step_mm
+from model.motionplan.continuous_bidirectional.ContinuousLidarScan import ContinuousLidarScan
+from model.MovingFrameData import LIDAR_LIST_COUNT, ReceiveMovingFrameData, SendMovingFrameData
+from model.motionplan.frame_by_frame.MotionFrameByFramePlanning import MotionFrameByFramePlanning
+from model.motionplan.complete_workpiece.MotionCompleteWorkpiecePlanning import MotionCompleteWorkpiecePlanning
+from model.utils.StrategyUtil import is_complete_workpiece_mode, is_continuous_bidirectional_mode, validate_strategy_name
+from model.motionplan.continuous_bidirectional.MotionContinuousBidirectionalPlanning import MotionContinuousBidirectionalPlanning
+from model.utils.MachineConfigUtil import MACHINE_OFFSET_KEYS, get_machine_config_path, normalize_machine_config_offsets, normalize_machine_offset_values
 
 
 class SimulatedPlcData:
@@ -46,7 +46,8 @@ class PlcCommunicationProcess(multiprocessing.Process):
     def _text(self, chinese, english):
         return english if is_continuous_bidirectional_mode(self.strategy_name) else chinese
 
-    def __init__(self, raw_data_queue, pulse_queue, control_queue, machine_data_queue=None, strategy_name="frame_by_frame", heartbeat=None, heartbeat_interval_s: float = 1.0):
+    def __init__(self, raw_data_queue, pulse_queue, control_queue, machine_data_queue=None, strategy_name="frame_by_frame",
+                 heartbeat=None, heartbeat_interval_s: float = 1.0, config_dir=None):
         super().__init__()
         self.raw_data_queue = raw_data_queue
         self.pulse_queue = pulse_queue
@@ -68,7 +69,7 @@ class PlcCommunicationProcess(multiprocessing.Process):
         self.ui_status = UiStatusPublisher(None, "plc")
         self.lidar_status_queue: DropOldestQueue | None = None
 
-        self.config_dir = os.path.join(os.getcwd(), "model", "tomls")
+        self.config_dir = config_dir or os.path.join(os.getcwd(), "model", "tomls")
         self.plc_config_path = os.path.join(self.config_dir, "PlcConfig.toml")
         self.read_data_config_path = os.path.join(self.config_dir, "ReadDataConfig.toml")
         self.machine_config_path = get_machine_config_path(self.config_dir, self.strategy_name)
@@ -179,7 +180,7 @@ class PlcCommunicationProcess(multiprocessing.Process):
         return forward_gap - ring_size
 
     @staticmethod
-    def create(strategy_name, raw_data_queue, pulse_queue, control_queue, machine_data_queue=None, heartbeat=None, heartbeat_interval_s: float = 1.0):
+    def create(strategy_name, raw_data_queue, pulse_queue, control_queue, machine_data_queue=None, heartbeat=None, heartbeat_interval_s: float = 1.0, config_dir=None):
         """
         工厂方法：根据采集策略创建 PlcCommunicationProcess 实例
         Args:
@@ -202,10 +203,12 @@ class PlcCommunicationProcess(multiprocessing.Process):
                 strategy_name=strategy_name,
                 heartbeat=heartbeat,
                 heartbeat_interval_s=heartbeat_interval_s,
+                config_dir=config_dir,
             )
         else:
             # continuous_bidirectional 和 frame_by_frame 使用 raw_data_queue
-            return PlcCommunicationProcess(raw_data_queue, pulse_queue, control_queue, strategy_name=strategy_name, heartbeat=heartbeat, heartbeat_interval_s=heartbeat_interval_s)
+            return PlcCommunicationProcess(raw_data_queue, pulse_queue, control_queue, strategy_name=strategy_name, heartbeat=heartbeat,
+                                           heartbeat_interval_s=heartbeat_interval_s, config_dir=config_dir)
 
     def run(self):
         logger.info(f"PlcCommunicationProcess.run() entered, pid={os.getpid()}")
@@ -237,8 +240,8 @@ class PlcCommunicationProcess(multiprocessing.Process):
         """在子进程内初始化重对象，避免 spawn 时在父进程构造/序列化大量数据。"""
         logger.info(f"Initialize PLC runtime with strategy_name={self.strategy_name}")
         self.plc_config = TomlLoader.load(self.plc_config_path)
-        self.plc_manager = PlcManager(self.plc_config_path)
         self.read_data_config = TomlLoader.load(self.read_data_config_path)
+        self.plc_manager = PlcManager(self.plc_config_path, self.read_data_config)
         self.pulse_to_mm = float(self.read_data_config["pulse_to_mm"])
         if not math.isfinite(self.pulse_to_mm) or self.pulse_to_mm <= 0:
             raise ValueError(self._text("pulse_to_mm必须为正数", "pulse_to_mm must be a positive finite number."))
@@ -246,7 +249,7 @@ class PlcCommunicationProcess(multiprocessing.Process):
         if is_continuous_bidirectional_mode(self.strategy_name):
             self.runtime_spray_config = TomlLoader.load(self.spray_config_path)
             self.continuous_scan = ContinuousLidarScan(self.read_data_config, self.runtime_spray_config)
-            self.continuous_bidirectional_planner = MotionContinuousBidirectionalPlanning()
+            self.continuous_bidirectional_planner = MotionContinuousBidirectionalPlanning(spray_cfg=self.runtime_spray_config)
             self.frame_queue_manager = self._create_frame_queue_manager()
             self._initialize_device_runtime_state(return_to_safe=False)
             self.continuous_scan_pending = False
@@ -256,9 +259,11 @@ class PlcCommunicationProcess(multiprocessing.Process):
             return
         self.runtime_spray_config = TomlLoader.load(self.spray_config_path)
         self.mode_config = TomlLoader.load(self.mode_config_path)
-        self.frame_by_frame_motion_planner = MotionFrameByFramePlanning()
-        self.complete_workpiece_planner = MotionCompleteWorkpiecePlanning()
-        self.gun_distributor = GunDistributor(machine_cfg=self.machine_config)
+        if is_complete_workpiece_mode(self.strategy_name):
+            self.complete_workpiece_planner = MotionCompleteWorkpiecePlanning(config_dir=self.config_dir)
+            self.gun_distributor = GunDistributor(machine_cfg=self.machine_config, config_dir=self.config_dir)
+        else:
+            self.frame_by_frame_motion_planner = MotionFrameByFramePlanning(config_dir=self.config_dir)
         spray_mode = int(self.mode_config.get("spray_mode", 0) or 0)
         mode_text = "手动模式" if spray_mode == 1 else "自动模式"
         logger.info(f"PLC runtime spray mode: {mode_text} (spray_mode={spray_mode})")

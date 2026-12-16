@@ -9,6 +9,7 @@ MACHINE_CONFIG_FILE_BY_STRATEGY = {
     "continuous_bidirectional": "MachineConfig3.toml",
 }
 
+
 DEFAULT_MACHINE_OFFSET = 100
 MACHINE_OFFSET_KEYS = (
     "x_status_offset",
@@ -65,8 +66,7 @@ def normalize_machine_config_offsets(machine_config: dict) -> dict:
 
 def get_machine_config_filename(strategy_name: str) -> str:
     """根据运动策略返回对应的设备配置文件名。"""
-    strategy_name = validate_strategy_name(strategy_name)
-    return MACHINE_CONFIG_FILE_BY_STRATEGY[strategy_name]
+    return MACHINE_CONFIG_FILE_BY_STRATEGY[validate_strategy_name(strategy_name)]
 
 
 def get_machine_config_path(config_dir: str, strategy_name: str) -> str:

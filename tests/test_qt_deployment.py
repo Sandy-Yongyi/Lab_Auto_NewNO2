@@ -10,8 +10,8 @@ from unittest.mock import Mock, patch
 
 
 CONFIG_NAMES = (
-    "ModeConfig.toml", "ReadDataConfig.toml", "SystemConfig.toml", "PlcConfig.toml",
-    "SprayConfig.toml", "ProcessConfig.toml", "LidarConfig.toml",
+    "ModeConfig.toml", "SystemConfig.toml", "PlcConfig.toml", "LidarConfig.toml",
+    "ReadDataConfig.toml", "SprayConfig.toml", "ProcessConfig.toml",
     "MachineConfig1.toml", "MachineConfig2.toml", "MachineConfig3.toml",
 )
 
@@ -47,7 +47,7 @@ class DeploymentTests(unittest.TestCase):
             configs = self.make_configs(root)
             (configs / "MachineConfig1.toml").write_text("[3]\ntop_chain_hold_enabled = true\ntop_chain_hold_enabled = false\n", encoding="utf-8")
             (configs / "MachineConfig3.toml").unlink()
-            before = {path.name: path.read_bytes() for path in configs.iterdir()}
+            before = {path.relative_to(configs): path.read_bytes() for path in configs.rglob("*.toml")}
 
             results = {result.name: result for result in check_configurations(root)}
 
@@ -55,7 +55,7 @@ class DeploymentTests(unittest.TestCase):
             self.assertFalse(results["MachineConfig3.toml"].ok)
             self.assertTrue(results["MachineConfig2.toml"].ok)
             self.assertEqual(set(CONFIG_NAMES), set(results))
-            self.assertEqual(before, {path.name: path.read_bytes() for path in configs.iterdir()})
+            self.assertEqual(before, {path.relative_to(configs): path.read_bytes() for path in configs.rglob("*.toml")})
 
     def test_invalid_strategy_is_reported_even_when_toml_syntax_is_valid(self):
         from model.runtime.deployment_check import check_configurations

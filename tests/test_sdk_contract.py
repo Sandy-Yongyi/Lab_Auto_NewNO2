@@ -77,7 +77,7 @@ assert not multiprocessing.active_children()
         for name in ('lidar', 'plc', 'dataprocess', 'formats', 'pointcloud'):
             self.assertEqual([], list((ROOT / 'model' / name).rglob('*.py')), name)
         self.assertTrue((ROOT / 'model/MovingFrameData.py').is_file())
-        self.assertTrue((ROOT / 'model/gun_distributors/GunDistributor.py').is_file())
+        self.assertTrue((ROOT / 'model/motionplan/complete_workpiece/gun_distributors/GunDistributor.py').is_file())
         self.assertFalse((ROOT / 'model/utils/FrameQueueManager.py').exists())
         self.assertFalse((ROOT / 'model/utils/PointsFileUtil.py').exists())
 

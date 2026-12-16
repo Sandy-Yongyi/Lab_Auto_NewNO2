@@ -1,6 +1,6 @@
 import unittest
 
-from view.qt import theme
+from view import theme
 
 
 class UiScalingTests(unittest.TestCase):

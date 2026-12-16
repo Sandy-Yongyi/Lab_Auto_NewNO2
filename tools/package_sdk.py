@@ -183,7 +183,7 @@ Dependencies are not bundled. The tested environment uses NumPy2.1.3, Open3D0.19
 SciPy1.14.1, PySide6 6.11.2 and tomlkit0.13.3; the requirements version ranges are not fully certified.
 
 Run python main.py, or import acquisition_sdk from your upper-level Python code.
-Keep model/utils, model/MovingFrameData.py, model/gun_distributors and model/tomls.
+Keep model/utils, model/MovingFrameData.py, model/motionplan and model/tomls.
 The five original private directories and SDK private source are not required.
 Edit open project code and restart; rebuild only when private SDK implementation changes.
 

@@ -12,7 +12,7 @@ class AuthorizationTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_incorrect_password_shows_error_then_correct_password_can_retry(self):
-        from view.qt.auth import PasswordAuthorizationDialog
+        from view.auth import PasswordAuthorizationDialog
         events = []
         controller = SimpleNamespace(verify_password=lambda value: value == "correct-secret",
                                      record_ui_event=events.append)
@@ -29,7 +29,7 @@ class AuthorizationTests(unittest.TestCase):
         self.assertNotIn("secret", events[0].message)
 
     def test_cancel_records_warning_without_password_text(self):
-        from view.qt.auth import PasswordAuthorizationDialog
+        from view.auth import PasswordAuthorizationDialog
         events = []
         dialog = PasswordAuthorizationDialog(None, SimpleNamespace(record_ui_event=events.append))
         dialog.password_input.setText("private-value")

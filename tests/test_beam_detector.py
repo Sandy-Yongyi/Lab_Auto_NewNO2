@@ -115,7 +115,7 @@ class BeamDetectorTests(unittest.TestCase):
 
 class BeamDetectionIntegrationTests(unittest.TestCase):
     def test_inout_devices_delegate_detection_and_unreachable_down_beam_keeps_powder_off(self):
-        from model.motionplan.MotionFrameByFramePlanning import MotionFrameByFramePlanning
+        from model.motionplan.frame_by_frame.MotionFrameByFramePlanning import MotionFrameByFramePlanning
         from model.MovingFrameData import ReceiveMovingFrameData
         from model.utils.TomlLoader import TomlLoader
 

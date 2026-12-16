@@ -1,17 +1,9 @@
-from itertools import product
-
 import numpy as np
 import open3d as o3d
 from scipy import ndimage
-
+from itertools import product
 from acquisition_sdk._internal.dataprocess.DataFilter import DataFilter
-from acquisition_sdk._internal.formats.complete_workpiece.BlockDataFormat import (
-    BlockData,
-    InsideData,
-    JigData,
-    OutsideData,
-    SubInsideData,
-)
+from acquisition_sdk._internal.formats.complete_workpiece.BlockDataFormat import BlockData, InsideData, JigData, OutsideData, SubInsideData
 
 
 class DataPartitionWholeCloud:
@@ -156,9 +148,12 @@ class DataPartitionWholeCloud:
         mask |= ndimage.binary_closing(mask, structure=np.ones((3, 3), dtype=bool))
         mask[[0, -1], :] = True
         mask[:, [0, -1]] = True
-        labels, _ = ndimage.label(~mask)
+        labels = np.empty(mask.shape, dtype=np.int32)
+        ndimage.label(~mask, output=labels)
         openings = []
         for label, region in enumerate(ndimage.find_objects(labels), start=1):
+            if region is None:
+                continue
             count = np.count_nonzero(labels[region] == label)
             low = np.array([item.start for item in region])
             high = np.array([item.stop for item in region])
@@ -313,7 +308,8 @@ class DataPartitionWholeCloud:
         if len(scanned_body):
             lo = np.minimum(lo, np.floor(scanned_body.min(axis=0)).astype(int))
             hi = np.maximum(hi, np.ceil(scanned_body.max(axis=0)).astype(int))
-        outside = OutsideData(int(lo[0]), int(hi[0]), int(lo[1]), int(hi[1]), int(lo[2]), int(hi[2]))
+        outside_x_min, outside_x_max, outside_y_max = int(lo[0]), int(hi[0]), int(hi[1])
+        outside = OutsideData(outside_x_min, outside_x_max, int(lo[1]), outside_y_max, int(lo[2]), int(hi[2]))
         jig_intervals = sorted(map(occupied_bounds, jigs), key=lambda bounds: bounds[0][2])
         merged_jigs = []
         for lo, hi in jig_intervals:
@@ -325,9 +321,9 @@ class DataPartitionWholeCloud:
 
         jig_data = []
         for lo, hi in merged_jigs:
-            lo[0] = max(lo[0], outside.outside_x_min)
-            hi[0] = min(hi[0], outside.outside_x_max)
-            lo[1] = outside.outside_y_max
+            lo[0] = max(lo[0], outside_x_min)
+            hi[0] = min(hi[0], outside_x_max)
+            lo[1] = outside_y_max
             if np.any(hi <= lo):
                 continue
             jig_data.append(JigData(
@@ -345,7 +341,7 @@ class DataPartitionWholeCloud:
             if safe_bounds is None:
                 continue
             lo, hi = safe_bounds
-            lo[0] = outside.outside_x_min
+            lo[0] = outside_x_min
             if hi[0] <= lo[0]:
                 continue
             clear_bounds = self._shrink_inside_bounds(points, lo, hi)
@@ -359,8 +355,7 @@ class DataPartitionWholeCloud:
             else:
                 subboxes = []
                 columns.append((opening[:, 2], subboxes))
-            subboxes.append(SubInsideData(None, int(lo[0]), int(hi[0]),
-                                          int(lo[1]), int(hi[1]), int(lo[2]), int(hi[2])))
+            subboxes.append(SubInsideData(None, int(lo[0]), int(hi[0]), int(lo[1]), int(hi[1]), int(lo[2]), int(hi[2])))
         inside_data = []
         for index, (_, subboxes) in enumerate(columns[:10]):
             subboxes.sort(key=lambda box: box.subinside_y_max, reverse=True)

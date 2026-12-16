@@ -1,11 +1,11 @@
 import copy
 from typing import Any, Dict, List
 from model.utils.LoggerUtil import logger
-from model.utils.StrategyUtil import is_complete_workpiece_mode, is_continuous_bidirectional_mode, validate_strategy_name
 from model.utils.TomlLoader import TomlLoader
-from model.utils.LidarDirectionUtil import SPLIT_BOTTOM_DIRECTIONS, X_AXIS_DIRECTIONS, get_active_directions, get_point_cloud_directions, get_split_bottom_x_grid
-from model.motionplan.motionutil.FrameSearchHelper import FrameSearchHelper
+from model.motionplan.frame_by_frame.FrameSearchHelper import frame_has_data
 from acquisition_sdk._internal.formats.frame_by_frame.AxisFrameDataFormat import AxisFrameData, AxisData
+from model.utils.StrategyUtil import is_complete_workpiece_mode, is_continuous_bidirectional_mode, validate_strategy_name
+from model.utils.LidarDirectionUtil import SPLIT_BOTTOM_DIRECTIONS, X_AXIS_DIRECTIONS, get_active_directions, get_point_cloud_directions, get_split_bottom_x_grid
 
 
 class FrameQueueManager:
@@ -44,7 +44,6 @@ class FrameQueueManager:
         self.frame_stack: Dict[str, List[Any]] = {}
         self._occupied_slots: dict[str, list[bool]] = {}
         self._occupied_counts: dict[str, int] = {}
-        self._frame_search_helper = FrameSearchHelper()
         self.queues: Dict[str, Dict[int, List[Any]]] = {}
         self.active_directions = ()
         self._initialize_stacks()
@@ -239,7 +238,7 @@ class FrameQueueManager:
         keep = self.stack_size - shift_count
         occupancy = self._occupied_slots.get(direction)
         if occupancy is not None:
-            occupied = self._frame_search_helper.frame_has_data(frame_data)
+            occupied = frame_has_data(frame_data)
             self._occupied_counts[direction] += int(occupied) * shift_count - sum(occupancy[keep:])
             self._occupied_slots[direction] = [occupied] * shift_count + occupancy[:keep]
         self.frame_stack[direction] = [frame_data] * shift_count + stack[:keep]
@@ -253,7 +252,7 @@ class FrameQueueManager:
         if end <= offset:
             return False
         slots = self._occupied_slots[direction]
-        occupied = self._frame_search_helper.frame_has_data(frame_data)
+        occupied = frame_has_data(frame_data)
         count = end - offset
         self._occupied_counts[direction] += int(occupied) * count - sum(slots[offset:end])
         slots[offset:end] = [occupied] * count

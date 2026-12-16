@@ -35,7 +35,7 @@ class BlockLegacy(importlib.abc.MetaPathFinder):
 sys.meta_path.insert(0, BlockLegacy())
 from model.runtime.qt_main import build_controller
 from PySide6.QtWidgets import QApplication
-from view.qt.main_window import IndustrialMainWindow
+from view.main_window import IndustrialMainWindow
 app = QApplication([])
 controller = build_controller()
 window = IndustrialMainWindow(controller)

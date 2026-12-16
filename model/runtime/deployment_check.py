@@ -6,6 +6,8 @@ from pathlib import Path
 import sys
 
 from model.runtime.app_bootstrap import application_directory
+from model.utils.MachineConfigUtil import MACHINE_CONFIG_FILE_BY_STRATEGY
+from model.utils.StrategyUtil import strategy_name_from_code
 
 
 @dataclass(frozen=True, slots=True)
@@ -17,16 +19,13 @@ class CheckResult:
 
 def check_configurations(root: Path) -> tuple[CheckResult, ...]:
     results = []
-    for name in (
-        "ModeConfig.toml", "ReadDataConfig.toml", "SystemConfig.toml", "PlcConfig.toml",
-        "SprayConfig.toml", "ProcessConfig.toml", "LidarConfig.toml",
-        "MachineConfig1.toml", "MachineConfig2.toml", "MachineConfig3.toml",
-    ):
+    config_names = ("ModeConfig.toml", "ReadDataConfig.toml", "SystemConfig.toml", "PlcConfig.toml", "SprayConfig.toml", "ProcessConfig.toml",
+                    "LidarConfig.toml", *MACHINE_CONFIG_FILE_BY_STRATEGY.values())
+    for name in config_names:
         try:
             from model.utils.TomlLoader import TomlLoader
             config = TomlLoader.load(str(root / "model" / "tomls" / name))
             if name == "ModeConfig.toml":
-                from model.utils.StrategyUtil import strategy_name_from_code
                 strategy_name_from_code(config.get("strategy_name"))
         except (ImportError, OSError, ValueError) as exc:
             results.append(CheckResult(name, False, str(exc)))

@@ -29,8 +29,9 @@ class LogFollower:
     def read_lines(self):
         remaining = self.max_lines
         while remaining:
-            if self.path is not None:
-                lines = self._read_current(remaining)
+            path = self.path
+            if path is not None:
+                lines = self._read_current(path, remaining)
                 yield from lines
                 remaining -= len(lines)
             next_log = self._newest()
@@ -38,10 +39,10 @@ class LogFollower:
                 return
             self.path, self.offset = next_log, 0
 
-    def _read_current(self, limit: int) -> list[str]:
+    def _read_current(self, path: Path, limit: int) -> list[str]:
         lines = []
         try:
-            with self.path.open("rb") as stream:
+            with path.open("rb") as stream:
                 if stream.seek(0, 2) < self.offset:
                     self.offset = 0
                 stream.seek(self.offset)

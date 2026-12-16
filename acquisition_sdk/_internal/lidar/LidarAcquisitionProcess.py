@@ -2,30 +2,29 @@
 统一的激光雷达采数处理类 - 支持三种采数策略
 """
 
-import multiprocessing
 import os
 import sys
 import time
 import queue
 import numpy as np
-from datetime import datetime
+import multiprocessing
 from pathlib import Path
+from datetime import datetime
 from typing import Dict, cast
 from model.utils.TomlLoader import TomlLoader
-from model.utils.FrameFifoConfig import get_frame_fifo_step_mm
-from acquisition_sdk._internal.lidar.LidarCommon import LidarManager
-from acquisition_sdk._internal.dataprocess.DataSplitting import DataSplitting
-from model.utils.LoggerUtil import logger, check_and_rotate_log
-from acquisition_sdk._internal.dataprocess.DataFilter import DataFilter
-from acquisition_sdk._internal.lidar.LidarDirectionState import LidarDirectionState
-from acquisition_sdk._internal.pointcloud.PointCloudSaveBuffer import PointCloudSaveBuffer
-from model.utils.LidarDirectionUtil import (SPLIT_BOTTOM_DIRECTIONS, filter_active_direction_map,
-                                            get_lidar_filter_bounds, get_point_cloud_directions)
 from model.MovingFrameData import LIDAR_LIST_COUNT
-from model.utils.StrategyUtil import is_complete_workpiece_mode, is_continuous_bidirectional_mode, is_frame_by_frame_mode, validate_strategy_name
-from model.utils.ProcessHeartbeat import ProcessHeartbeat
 from model.utils.UiTelemetry import UiStatusPublisher
+from model.utils.ProcessHeartbeat import ProcessHeartbeat
+from model.utils.LoggerUtil import logger, check_and_rotate_log
+from acquisition_sdk._internal.lidar.LidarCommon import LidarManager
+from acquisition_sdk._internal.dataprocess.DataFilter import DataFilter
+from acquisition_sdk._internal.dataprocess.DataSplitting import DataSplitting
+from acquisition_sdk._internal.lidar.LidarDirectionState import LidarDirectionState
+from model.motionplan.frame_by_frame.FrameSearchHelper import get_frame_fifo_step_mm
+from acquisition_sdk._internal.pointcloud.PointCloudSaveBuffer import PointCloudSaveBuffer
 from acquisition_sdk._internal.lidar.LidarAcquisitionStrategies import AcquisitionStrategyFactory
+from model.utils.StrategyUtil import is_complete_workpiece_mode, is_continuous_bidirectional_mode, is_frame_by_frame_mode, validate_strategy_name
+from model.utils.LidarDirectionUtil import SPLIT_BOTTOM_DIRECTIONS, filter_active_direction_map, get_lidar_filter_bounds, get_point_cloud_directions
 
 
 class LidarAcquisitionProcess(multiprocessing.Process):
@@ -72,9 +71,9 @@ class LidarAcquisitionProcess(multiprocessing.Process):
         self._last_lidar_feedback_time = float("-inf")
         self._heartbeat = ProcessHeartbeat(heartbeat, heartbeat_interval_s)
         self.ui_status = UiStatusPublisher(None, "lidar")
-        self.read_data_config = TomlLoader.load(f"{config_dir}\\ReadDataConfig.toml")
-        self.scan_position_tolerance = int(TomlLoader.load(f"{config_dir}\\SprayConfig.toml")["spray_pos_tolerance"])
-        self.process_config = TomlLoader.load(f"{config_dir}\\ProcessConfig.toml")
+        self.read_data_config = TomlLoader.load(os.path.join(config_dir, "ReadDataConfig.toml"))
+        self.scan_position_tolerance = int(TomlLoader.load(os.path.join(config_dir, "SprayConfig.toml"))["spray_pos_tolerance"])
+        self.process_config = TomlLoader.load(os.path.join(config_dir, "ProcessConfig.toml"))
         self.draw_type = int(self.read_data_config.get("draw_type", 1))
 
         # 创建策略
@@ -271,7 +270,7 @@ class LidarAcquisitionProcess(multiprocessing.Process):
     def _initialize_connections(self) -> bool:
         """初始化硬件连接"""
         try:
-            self.lidar_manager = LidarManager(f"{self.config_dir}\\LidarConfig.toml")
+            self.lidar_manager = LidarManager(os.path.join(self.config_dir, "LidarConfig.toml"), self.read_data_config)
             self.data_split = DataSplitting()
             self.data_filter = DataFilter()
 

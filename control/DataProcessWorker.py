@@ -8,14 +8,13 @@ import multiprocessing
 from contextlib import nullcontext
 from acquisition_sdk import DataSplitting
 from model.utils.LoggerUtil import logger
-from model.utils.TomlLoader import TomlLoader
-from model.utils.FrameFifoConfig import get_frame_fifo_step_mm
-from model.utils.LidarDirectionUtil import (POINT_CLOUD_DIRECTIONS, SPLIT_BOTTOM_DIRECTIONS, get_active_directions,
-                                            get_lidar_filter_bounds, get_point_cloud_directions)
-from model.utils.StrategyUtil import is_complete_workpiece_mode, is_frame_by_frame_mode, validate_strategy_name
-from model.utils.WorkpieceOriginUtil import get_origin_side, transform_points_for_origin
 from acquisition_sdk import build_side_frame
+from model.utils.TomlLoader import TomlLoader
 from model.utils.ProcessHeartbeat import ProcessHeartbeat
+from model.motionplan.frame_by_frame.FrameSearchHelper import get_frame_fifo_step_mm
+from model.utils.WorkpieceOriginUtil import get_origin_side, transform_points_for_origin
+from model.utils.StrategyUtil import is_complete_workpiece_mode, is_frame_by_frame_mode, validate_strategy_name
+from model.utils.LidarDirectionUtil import POINT_CLOUD_DIRECTIONS, SPLIT_BOTTOM_DIRECTIONS, get_active_directions, get_lidar_filter_bounds, get_point_cloud_directions
 
 
 # 调试数据处理
@@ -38,8 +37,8 @@ class DataProcessWorker(multiprocessing.Process):
         self.stderr = sys.stderr
 
         self.data_split = DataSplitting()
-        self.process_config = TomlLoader.load(f"{self.config_dir}\\ProcessConfig.toml")
-        self.read_data_config = TomlLoader.load(f"{self.config_dir}\\ReadDataConfig.toml")
+        self.process_config = TomlLoader.load(os.path.join(self.config_dir, "ProcessConfig.toml"))
+        self.read_data_config = TomlLoader.load(os.path.join(self.config_dir, "ReadDataConfig.toml"))
         self.system_config = TomlLoader.load(f"{self.config_dir}\\SystemConfig.toml")
         self.draw_type = int(self.read_data_config.get("draw_type", 1))
         self.translate_data_origin = int(self.read_data_config.get("translate_data_origin", 1) or 1)

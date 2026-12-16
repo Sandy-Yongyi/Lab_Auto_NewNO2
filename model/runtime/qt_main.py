@@ -52,8 +52,8 @@ def main(*, control_type=2, data_path=None, data_name=None, release_date=None) -
     args = parse_launch_arguments(sys.argv[1:], control_type=control_type, data_path=data_path, data_name=data_name)
     prepare_environment()
     from PySide6.QtWidgets import QApplication
-    from view.qt.QtUiBridge import QtUiBridge
-    from view.qt.main_window import IndustrialMainWindow
+    from view.QtUiBridge import QtUiBridge
+    from view.main_window import IndustrialMainWindow
 
     app = QApplication.instance() or QApplication(sys.argv)
     controller = build_controller(control_type=args.control_type, data_path=args.data_path, data_name=args.data_name)

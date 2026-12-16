@@ -58,7 +58,7 @@ class DeviceEnableTests(unittest.TestCase):
     def test_speed_uses_live_chain_feedback_and_page_interlock(self):
         from PySide6.QtWidgets import QApplication
         from model.telemetry.UiState import UiState, DeviceState
-        from view.qt.pages import RealtimeControlPage, DeviceControlPage
+        from view.pages import RealtimeControlPage, DeviceControlPage
         qt_app = QApplication.instance() or QApplication([])
         self.addCleanup(lambda: qt_app.processEvents())
         sent = []

@@ -1,10 +1,10 @@
 import os
-import socket
 import time
+import socket
 import numpy as np
-from abc import ABC, abstractmethod
 from typing import Optional, Dict
 from dataclasses import dataclass
+from abc import ABC, abstractmethod
 # import sys
 # current_dir = os.path.dirname(os.path.abspath(__file__))
 
@@ -38,7 +38,7 @@ class LidarData:
 
 
 class BaseLidar(ABC):
-    def __init__(self, lidar_id: str, config: Dict):
+    def __init__(self, lidar_id: str, config: Dict, read_data_config: dict | None = None):
         self.id = lidar_id
         self.host = config["host"]
         self.port = config["port"]
@@ -54,7 +54,9 @@ class BaseLidar(ABC):
         self._socket: Optional[socket.socket] = None
         self._scan_faulted = False  # 报文或设备故障后需要重启。
 
-        read_data_config = TomlLoader.load(os.getcwd() + "\\model\\tomls\\ReadDataConfig.toml")
+        if read_data_config is None:
+            config_dir = os.path.join(os.getcwd(), "model", "tomls")
+            read_data_config = TomlLoader.load(os.path.join(config_dir, "ReadDataConfig.toml"))
         self.radius_threshold = read_data_config["radius_threshold"]
         poll_timeout_ms = float(read_data_config.get("socket_recv_poll_timeout_ms", 50))
         max_attempts = int(read_data_config.get("socket_recv_max_attempts", 3))
@@ -306,8 +308,12 @@ class LidarSick483(BaseLidar):
 
 
 class LidarManager:
-    def __init__(self, config_path: str):
+    def __init__(self, config_path: str, read_data_config: dict | None = None):
         self.config = TomlLoader.load(config_path)
+        if read_data_config is None:
+            config_dir = os.path.dirname(config_path)
+            read_data_config = TomlLoader.load(os.path.join(config_dir, "ReadDataConfig.toml"))
+        self.read_data_config = read_data_config
         self.lidars: Dict[str, BaseLidar] = {}
         self._init_lidars()
 
@@ -316,7 +322,7 @@ class LidarManager:
         for lidar_id, cfg in self.config.items():
             lidar_type = cfg.get("type", "111")
             lidar_class = lidar_class_map.get(lidar_type, LidarSick111)
-            self.lidars[lidar_id] = lidar_class(lidar_id, cfg)
+            self.lidars[lidar_id] = lidar_class(lidar_id, cfg, self.read_data_config)
 
     def get_lidar(self, lidar_id: str) -> BaseLidar:
         if lidar_id not in self.lidars:

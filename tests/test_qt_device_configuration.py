@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 class DeviceConfigurationTests(unittest.TestCase):
     def test_selecting_device_restores_white_parameter_hint_after_save(self):
-        from view.qt import theme
+        from view import theme
         page = self.make_page()
         with patch("model.utils.MachineConfiguration.save_machine_config_from_ui"):
             page._save_device()
@@ -26,8 +26,8 @@ class DeviceConfigurationTests(unittest.TestCase):
     def test_parameter_inputs_resize_without_horizontal_scroll(self):
         from PySide6.QtCore import Qt
         from PySide6.QtWidgets import QLabel
-        from view.qt.pages import DeviceConfigurationPage
-        from view.qt.theme import build_industrial_stylesheet
+        from view.pages import DeviceConfigurationPage
+        from view.theme import build_industrial_stylesheet
         page = DeviceConfigurationPage(SimpleNamespace(strategy_name="frame_by_frame"))
         page.setStyleSheet(build_industrial_stylesheet())
         self.addCleanup(page.close)
@@ -50,7 +50,7 @@ class DeviceConfigurationTests(unittest.TestCase):
         self.assertEqual("参数可直接修改，点击保存才生效", page.save_result.text())
 
     def test_strategy_one_buttons_match_control_names_and_read_machineconfig_one(self):
-        from view.qt.pages import DeviceConfigurationPage, DeviceControlPage
+        from view.pages import DeviceConfigurationPage, DeviceControlPage
         from model.utils.MachineConfiguration import _get_toml_path
         from PySide6.QtWidgets import QComboBox
         self.assertEqual('MachineConfig1.toml', Path(_get_toml_path('frame_by_frame')).name)
@@ -88,8 +88,8 @@ class DeviceConfigurationTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def make_page(self, preview=False, password_required=False):
-        from view.qt.pages import DeviceConfigurationPage
-        from view.qt.MachineConfigSchema import PARAM_LABELS
+        from view.pages import DeviceConfigurationPage
+        from view.MachineConfigSchema import PARAM_LABELS
         controller = SimpleNamespace(strategy_name="complete_workpiece", preview_mode=preview, is_password_required=lambda: password_required)
         config = {**dict.fromkeys(PARAM_LABELS, 100), "type": "xn_side", "spray_num": 6, "install_orietation": "left",
                   "x_pos_speed": 300, "out_front_x_offset": 100,
@@ -148,7 +148,7 @@ class DeviceConfigurationTests(unittest.TestCase):
         self.assertEqual([(1, "out_lift"), (7, "xn_side")], devices)
 
     def test_reload_recovers_device_list_after_configuration_is_repaired(self):
-        from view.qt.pages import DeviceConfigurationPage
+        from view.pages import DeviceConfigurationPage
         controller = SimpleNamespace(strategy_name="frame_by_frame")
         with patch("model.utils.MachineConfiguration.list_machine_devices", side_effect=ValueError("duplicate key")):
             page = DeviceConfigurationPage(controller)
@@ -164,7 +164,7 @@ class DeviceConfigurationTests(unittest.TestCase):
         self.assertTrue(page.save_button.isEnabled())
 
     def test_protected_configuration_authorizes_only_on_save(self):
-        with patch("view.qt.pages.authorize") as auth:
+        with patch("view.pages.authorize") as auth:
             page = self.make_page(password_required=True)
             page.fields["x_pos_speed"].setText("350")
             auth.assert_not_called()
@@ -174,13 +174,13 @@ class DeviceConfigurationTests(unittest.TestCase):
         self.assertFalse(hasattr(page, "reload_button"))
         self.assertEqual("参数", page.tabs.tabText(0))
         with patch("model.utils.MachineConfiguration.save_machine_config_from_ui") as save, \
-                patch("view.qt.pages.authorize", return_value=False) as auth:
+                patch("view.pages.authorize", return_value=False) as auth:
             page.save_button.click()
             auth.assert_called_once()
             save.assert_not_called()
         self.assertEqual("350", page.fields["x_pos_speed"].text())
         with patch("model.utils.MachineConfiguration.save_machine_config_from_ui") as save, \
-                patch("view.qt.pages.authorize", return_value=True):
+                patch("view.pages.authorize", return_value=True):
             page.save_button.click()
             self.assertEqual(350, save.call_args.args[1]["x_pos_speed"])
 
@@ -191,7 +191,7 @@ class DeviceConfigurationTests(unittest.TestCase):
         def shutdown_during_prompt(*_):
             page.apply_state(UiState(strategy_name="complete_workpiece", stopping=True))
             return True
-        with patch("view.qt.pages.authorize", side_effect=shutdown_during_prompt), \
+        with patch("view.pages.authorize", side_effect=shutdown_during_prompt), \
                 patch("model.utils.MachineConfiguration.save_machine_config_from_ui") as save:
             page._save_device()
             save.assert_not_called()

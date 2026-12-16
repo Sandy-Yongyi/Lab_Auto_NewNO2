@@ -20,7 +20,7 @@ class ModeOrientationTests(unittest.TestCase):
         from acquisition_sdk._internal.pointcloud.PointCloudFileProcess import prepare_file_preview
         from model.telemetry.UiState import UiState
         from acquisition_sdk._internal.formats.complete_workpiece.BlockDataFormat import BlockData
-        from view.qt.pages import RealtimeControlPage
+        from view.pages import RealtimeControlPage
         points = np.array([[100, 10, 0], [200, 20, 100]], dtype=np.float32)
         for origin, same, expected_x in (("right", 1, [900, 800]), ("left", 1, [100, 200]),
                                          ("right", 2, [100, 200])):

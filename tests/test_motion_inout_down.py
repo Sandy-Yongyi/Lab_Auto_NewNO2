@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from acquisition_sdk._internal.formats.frame_by_frame.AxisFrameDataFormat import AxisData as CloudRow, AxisFrameData
-from model.motionplan.MotionInOutDownPlanning import MotionInOutDownPlanning
+from model.motionplan.frame_by_frame.MotionInOutDownPlanning import MotionInOutDownPlanning
 from model.MovingFrameData import ReceiveMovingFrameData
 
 
@@ -149,7 +149,7 @@ class InOutDownTests(unittest.TestCase):
 
 class InOutDownDispatchTests(unittest.TestCase):
     def test_configured_origins_enabled_only_dispatch_and_close_reset(self):
-        from model.motionplan.MotionFrameByFramePlanning import MotionFrameByFramePlanning
+        from model.motionplan.frame_by_frame.MotionFrameByFramePlanning import MotionFrameByFramePlanning
         from model.utils.TomlLoader import TomlLoader
 
         config = TomlLoader.load("model/tomls/MachineConfig1.toml")

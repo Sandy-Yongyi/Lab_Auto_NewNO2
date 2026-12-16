@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 
 from acquisition_sdk._internal.formats.frame_by_frame.AxisFrameDataFormat import AxisData as CloudRow, AxisFrameData
-from model.motionplan.MotionInOutUpPlanning import MotionInOutUpPlanning
+from model.motionplan.frame_by_frame.MotionInOutUpPlanning import MotionInOutUpPlanning
 from model.MovingFrameData import ReceiveMovingFrameData
 
 

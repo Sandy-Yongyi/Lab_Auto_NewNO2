@@ -21,7 +21,7 @@ class FakeController:
 
 class QtUiBridgeTests(unittest.TestCase):
     def test_default_refresh_interval_is_one_second(self):
-        from view.qt.QtUiBridge import QtUiBridge
+        from view.QtUiBridge import QtUiBridge
         bridge = QtUiBridge(FakeController())
         bridge.start()
         self.assertEqual(1000, bridge._timer.interval())
@@ -34,7 +34,7 @@ class QtUiBridgeTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_poll_once_emits_controller_snapshot(self):
-        from view.qt.QtUiBridge import QtUiBridge
+        from view.QtUiBridge import QtUiBridge
 
         controller = FakeController()
         bridge = QtUiBridge(controller)

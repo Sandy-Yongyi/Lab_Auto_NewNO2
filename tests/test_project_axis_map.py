@@ -1,109 +1,61 @@
 import unittest
-from types import SimpleNamespace
-from typing import cast
+from pathlib import Path
 
-from model.motionplan.MachineAxisMap import MACHINE_AXIS_MAP, get_axis_map, get_axis_position_limits
-from model.motionplan.MotionFrameByFramePlanning import MotionFrameByFramePlanning
-from model.MovingFrameData import ReceiveMovingFrameData, AXIS_LIST_COUNT
+from model.motionplan.motionutil.MachineAxisMap import LIDAR_AXIS_MAP, apply_to_axis_list, get_axis_map, get_axis_position_limits, get_axis_safe_pos, get_axis_speed_limit
+from model.MovingFrameData import AXIS_LIST_COUNT, AxisData, SendMovingFrameData, create_axis_list
 from model.utils.TomlLoader import TomlLoader
 
 
 class ProjectAxisMapTests(unittest.TestCase):
-    def test_six_devices_cover_all_twenty_axes_without_overlap(self):
-        expected = {("inout_up", "left"): [0, 1, 2, 3], ("inout_down", "left"): [4, 5, 6, 7], ("H2D_XYservo", "left"): [8, 9],
-                    ("inout_up", "right"): [10, 11, 12, 13], ("inout_down", "right"): [14, 15, 16, 17], ("H2D_XYservo", "right"): [18, 19]}
-        actual = []
-        for (kind, side), indices in expected.items():
-            self.assertEqual(indices, list(get_axis_map(kind, side).values()))
-            actual.extend(indices)
-        self.assertEqual(list(range(AXIS_LIST_COUNT)), actual)
-        self.assertEqual({"inout_up", "inout_down", "H2D_XYservo"}, set(MACHINE_AXIS_MAP))
-
-    def test_four_axis_individual_limits_and_shared_limits(self):
-        cfg = dict(type="inout_up", min_limit_pos=[0, 0], max_limit_pos=[600, 750, 1000, 750])
-        self.assertEqual((0, 600), get_axis_position_limits(cfg, "y1"))
-        self.assertEqual((0, 1000), get_axis_position_limits(cfg, "y2"))
-        self.assertEqual((0, 750), get_axis_position_limits(cfg, "x2"))
-        cfg["max_limit_pos"] = [500, 700]
-        self.assertEqual((0, 500), get_axis_position_limits(cfg, "y2"))
-
-    def test_inout_devices_without_beams_return_safe_and_all_axes_control_master_gate(self):
-        from control.PlcCommunicationProcess import PlcCommunicationProcess
-        config = TomlLoader.load("model/tomls/MachineConfig1.toml")
-        feedback = ReceiveMovingFrameData(Status=3)
-        for axis in feedback.AxisList:
-            axis.Pos = 100
-        for index in (0, 2, 10, 12):
-            feedback.AxisList[index].Pos = -100
-        planner = MotionFrameByFramePlanning()
-        proc = SimpleNamespace(machine_config=config, num_devices=6, runtime_machine_config={}, device_enable_mask=127, plc_data=feedback, last_operate_state=0,
-                               device_returning_to_origin=dict.fromkeys(range(6), False), device_origin_complete={}, frame_queue_manager=SimpleNamespace(frame_stack={}),
-                               mode_config={"spray_mode": 0}, lidar_status=0, raw_data_timeout_active=False, strategy_name="frame_by_frame", frame_by_frame_motion_planner=planner)
-        frame = planner.build_moving_frame(proc)
-        for index in (0, 2, 4, 6, 10, 12, 14, 16):
-            expected = -100 if index in (0, 2, 10, 12) else 100
-            self.assertEqual((expected, 0), (frame.AxisList[index].Pos, frame.AxisList[index].Status))
-        for index in (1, 3, 5, 7, 11, 13, 15, 17):
-            self.assertEqual((0, 0), (frame.AxisList[index].Pos, frame.AxisList[index].Status))
-            feedback.AxisList[index].Pos = 0
-        proc.device_enable_mask = 1
-        frame = planner.build_moving_frame(proc)
-        self.assertEqual(127, frame.Operate & 127)
-        self.assertFalse(PlcCommunicationProcess._all_devices_at_safe(cast(PlcCommunicationProcess, proc)))
-        for axis in feedback.AxisList:
-            axis.Pos = 0
-        frame = planner.build_moving_frame(proc)
-        self.assertEqual(1, frame.Operate & 127)
-        self.assertTrue(PlcCommunicationProcess._all_devices_at_safe(cast(PlcCommunicationProcess, proc)))
-        proc.device_enable_mask = 0
-        self.assertEqual(0, planner.build_moving_frame(proc).Operate & 127)
-
-    def test_old_lidar_axes_are_not_reused_for_spray_axes(self):
-        from model.motionplan.MachineAxisMap import LIDAR_AXIS_MAP
+    def test_all_strategies_match_plc_axis_slots(self):
+        expected_starts = (0, 5, 30, 37, 39, 44, 69, 76)
+        paths = sorted(Path("model/tomls").glob("MachineConfig[123].toml"))
+        self.assertEqual(3, len(paths))
+        for path in paths:
+            with self.subTest(path=path):
+                devices = TomlLoader.load(str(path))
+                self.assertEqual(len(expected_starts), len(devices))
+                actual_indices = []
+                for sn, start in enumerate(expected_starts):
+                    cfg = devices[str(sn)]
+                    axis_map = get_axis_map(cfg["type"], cfg["install_orietation"])
+                    expected = dict(zip(cfg["axis_type"], range(start, start + len(cfg["axis_type"]))))
+                    self.assertEqual(expected, axis_map)
+                    actual_indices.extend(axis_map.values())
+                self.assertEqual(list(range(AXIS_LIST_COUNT)), actual_indices)
         self.assertEqual({}, LIDAR_AXIS_MAP)
 
-    def test_inout_up_final_axis_output_enforces_relative_y_order_on_both_sides(self):
-        from model.motionplan.MachineAxisMap import apply_to_axis_list
-        from model.MovingFrameData import AxisData, create_axis_list
+    def test_rotation_axes_use_independent_configuration(self):
+        cfg = dict(type="in_rotate", min_limit_pos=[0, 0, 0, -90, -120], max_limit_pos=[1500, 1200, 1500, 90, 120],
+                   max_limit_speed=[250, 500, 500, 100, 150], safe_pos=[0, 0, 0, 10, 20])
+        self.assertEqual((-90, 90), get_axis_position_limits(cfg, "r1"))
+        self.assertEqual((-120, 120), get_axis_position_limits(cfg, "r2"))
+        self.assertEqual(100, get_axis_speed_limit(cfg, "r1"))
+        self.assertEqual(150, get_axis_speed_limit(cfg, "r2"))
+        self.assertEqual(10, get_axis_safe_pos(cfg, "r1"))
+        self.assertEqual(20, get_axis_safe_pos(cfg, "r2"))
 
-        for side, indices in (("left", (0, 2)), ("right", (10, 12))):
-            with self.subTest(side=side):
-                config = dict(type="inout_up", install_orietation=side, min_limit_pos=[-1600, 0], max_limit_pos=[0, 1200], max_limit_speed=[500, 500])
-                commands = {"y1": AxisData(Pos=-1000, Speed=300), "y2": AxisData(Pos=-1200, Speed=300)}
-                axes = create_axis_list()
-                apply_to_axis_list(commands, config, axes)
-                self.assertEqual((-1000, -1000), (axes[indices[0]].Pos, axes[indices[1]].Pos))
-                self.assertEqual(-1200, commands["y2"].Pos)
+    def test_site_commands_use_configured_limits_and_slots(self):
+        devices = TomlLoader.load("model/tomls/MachineConfig2.toml")
+        frame = SendMovingFrameData()
+        for cfg in devices.values():
+            commands = {name: AxisData(Pos=-30000 if name.startswith("r") else 30000, Speed=30000, Status=3) for name in cfg["axis_type"]}
+            apply_to_axis_list(commands, cfg, frame.AxisList)
 
-    def test_inout_up_conflicting_y2_limit_is_rejected_without_partial_axis_write(self):
-        from model.motionplan.MachineAxisMap import apply_to_axis_list
-        from model.MovingFrameData import AxisData, create_axis_list
+        expected_half = [(1500, 250), (1200, 500), (1500, 500), (-180, 150), (-180, 150)]
+        expected_half += [(1500, 250), *([(1200, 500), (1500, 500), (-180, 150)] * 8)]
+        expected_half += [(1500, 250), *([(1200, 500), (1500, 500), (-180, 150)] * 2)]
+        expected_half += [(1500, 500), (1200, 500)]
+        raw = frame.to_bytes()
+        self.assertEqual(498, len(raw))
+        decoded, _ = SendMovingFrameData.from_bytes(raw)
+        self.assertEqual(expected_half * 2, [(axis.Pos, axis.Speed) for axis in decoded.AxisList])
+        self.assertTrue(all(axis.Status == 3 for axis in decoded.AxisList))
 
-        config = dict(type="inout_up", install_orietation="left", min_limit_pos=[-1600, 0, -1600, 0], max_limit_pos=[0, 1200, -1100, 1200])
-        commands = {"y1": AxisData(Pos=-1000, Speed=300), "y2": AxisData(Pos=-1200, Speed=300)}
+    def test_missing_limit_leaves_device_axes_untouched(self):
+        cfg = TomlLoader.load("model/tomls/MachineConfig2.toml")["0"]
+        cfg["max_limit_speed"] = cfg["max_limit_speed"][:-1]
         axes = create_axis_list()
         with self.assertRaises(ValueError):
-            apply_to_axis_list(commands, config, axes)
-        self.assertTrue(all(axis.Pos == 0 and axis.Speed == 0 and axis.Status == 0 for axis in axes))
-
-    def test_inout_down_final_axis_output_preserves_positive_relative_y_order(self):
-        from model.motionplan.MachineAxisMap import apply_to_axis_list
-        from model.MovingFrameData import AxisData, create_axis_list
-
-        for side, indices in (("left", (4, 6)), ("right", (14, 16))):
-            config = dict(type="inout_down", install_orietation=side, min_limit_pos=[0, 0], max_limit_pos=[1600, 1200], max_limit_speed=[500, 500])
-            commands = {"y1": AxisData(Pos=1000, Speed=300), "y2": AxisData(Pos=800, Speed=300)}
-            axes = create_axis_list()
-            apply_to_axis_list(commands, config, axes)
-            self.assertEqual((800, 800), (axes[indices[0]].Pos, axes[indices[1]].Pos))
-
-    def test_inout_down_y1_lower_limit_cannot_be_bypassed_to_match_y2(self):
-        from model.motionplan.MachineAxisMap import apply_to_axis_list
-        from model.MovingFrameData import AxisData, create_axis_list
-
-        config = dict(type="inout_down", install_orietation="left", min_limit_pos=[900, 0, 0, 0], max_limit_pos=[1600, 1200, 1600, 1200])
-        commands = {"y1": AxisData(Pos=1000, Speed=300), "y2": AxisData(Pos=800, Speed=300)}
-        axes = create_axis_list()
-        with self.assertRaises(ValueError):
-            apply_to_axis_list(commands, config, axes)
-        self.assertTrue(all(axis.Speed == 0 and axis.Status == 0 for axis in axes))
+            apply_to_axis_list({"z": AxisData(Pos=50, Speed=30), "r2": AxisData(Pos=20, Speed=10)}, cfg, axes)
+        self.assertEqual(create_axis_list(), axes)

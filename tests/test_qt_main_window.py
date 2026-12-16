@@ -19,7 +19,7 @@ class FakeController:
 
 class IndustrialMainWindowTests(unittest.TestCase):
     def test_native_title_bar_shows_icon_and_configured_date(self):
-        from view.qt.main_window import IndustrialMainWindow
+        from view.main_window import IndustrialMainWindow
 
         window = IndustrialMainWindow(FakeController(), release_date="2026-12-09")
 
@@ -32,7 +32,7 @@ class IndustrialMainWindowTests(unittest.TestCase):
         from unittest.mock import Mock
 
         from model.telemetry.UiState import DeviceState, UiState
-        from view.qt.pages import DeviceControlPage
+        from view.pages import DeviceControlPage
 
         controller = Mock()
         page = DeviceControlPage(controller)
@@ -64,7 +64,7 @@ class IndustrialMainWindowTests(unittest.TestCase):
         self.assertTrue(chain.close_button.isChecked())
         self.assertTrue(chain.forward_button.isChecked())
         self.assertTrue(chain.stop_button.isChecked())
-        with patch("view.qt.pages.authorize", return_value=True):
+        with patch("view.pages.authorize", return_value=True):
             chain.open_button.click()
             controller.set_manual_chain_control.assert_called_once_with("open", 0)
             page.apply_state(replace(state, manual_chain_control=5, manual_chain_sent_speed=25))
@@ -98,7 +98,7 @@ class IndustrialMainWindowTests(unittest.TestCase):
         chain.speed.setValue(3.0)
         self.assertEqual("当前下发链速为 1.50 m/min", chain.sent_speed_hint.text())
         controller.set_manual_chain_control.assert_not_called()
-        with patch("view.qt.pages.authorize", return_value=True):
+        with patch("view.pages.authorize", return_value=True):
             chain.confirm_speed_button.click()
         controller.set_manual_chain_control.assert_called_once_with("set_speed", 50)
         self.assertEqual("当前下发链速为 1.50 m/min", chain.sent_speed_hint.text())
@@ -115,7 +115,7 @@ class IndustrialMainWindowTests(unittest.TestCase):
 
     def test_all_pages_refresh_even_when_hidden(self):
         from model.telemetry.UiState import UiState
-        from view.qt.main_window import IndustrialMainWindow
+        from view.main_window import IndustrialMainWindow
         window = IndustrialMainWindow(FakeController())
         state = UiState(strategy_name='frame_by_frame', chain_position=987)
         with patch.object(window.realtime_page, 'apply_state') as realtime, \
@@ -133,7 +133,7 @@ class IndustrialMainWindowTests(unittest.TestCase):
             self.assertEqual(2, config.call_count)
 
     def test_startup_error_is_displayed_without_escaping_qt_slot(self):
-        from view.qt.main_window import IndustrialMainWindow
+        from view.main_window import IndustrialMainWindow
 
         controller = FakeController()
         window = IndustrialMainWindow(controller)
@@ -148,7 +148,7 @@ class IndustrialMainWindowTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_main_window_exposes_all_workspace_routes(self):
-        from view.qt.main_window import IndustrialMainWindow
+        from view.main_window import IndustrialMainWindow
 
         window = IndustrialMainWindow(controller=FakeController())
         self.assertEqual(window.route_names(), ("realtime", "device_control", "configuration", "lidar_status"),)
@@ -156,7 +156,7 @@ class IndustrialMainWindowTests(unittest.TestCase):
     def test_lidar_status_page_displays_counts_and_waiting_feedback(self):
         from PySide6.QtWidgets import QLabel
         from model.telemetry.UiState import LidarState, UiState
-        from view.qt.main_window import IndustrialMainWindow
+        from view.main_window import IndustrialMainWindow
 
         window = IndustrialMainWindow(FakeController())
         window.navigation.setCurrentRow(3)
@@ -177,7 +177,7 @@ class IndustrialMainWindowTests(unittest.TestCase):
 
     def test_running_state_keeps_stop_enabled(self):
         from model.telemetry.UiState import UiState
-        from view.qt.main_window import IndustrialMainWindow
+        from view.main_window import IndustrialMainWindow
 
         window = IndustrialMainWindow(controller=FakeController())
         window.apply_state(UiState.empty("complete_workpiece").__class__(strategy_name="complete_workpiece", running=True))
@@ -185,7 +185,7 @@ class IndustrialMainWindowTests(unittest.TestCase):
 
     def test_workspace_pages_accept_runtime_state_and_expose_inline_configuration(self):
         from model.telemetry.UiState import TaskState, UiState
-        from view.qt.main_window import IndustrialMainWindow
+        from view.main_window import IndustrialMainWindow
 
         window = IndustrialMainWindow(controller=FakeController())
         state = UiState(strategy_name="complete_workpiece", chain_speed=31, chain_speed_mm_s=25, chain_position=12345, task=TaskState("柜体自动喷涂", "xn_side 分枪", 75, 6, 8),)
@@ -204,7 +204,7 @@ class IndustrialMainWindowTests(unittest.TestCase):
 
     def test_header_status_follows_runtime_state(self):
         from model.telemetry.UiState import UiState
-        from view.qt.main_window import IndustrialMainWindow
+        from view.main_window import IndustrialMainWindow
 
         window = IndustrialMainWindow(controller=FakeController())
         window.apply_state(UiState(strategy_name="complete_workpiece", running=True, chain_status="运行中"))
@@ -213,7 +213,7 @@ class IndustrialMainWindowTests(unittest.TestCase):
 
     def test_device_badges_keep_device_names_when_feedback_updates(self):
         from model.telemetry.UiState import DeviceState, UiState
-        from view.qt.main_window import IndustrialMainWindow
+        from view.main_window import IndustrialMainWindow
         window = IndustrialMainWindow(FakeController())
         window.apply_state(UiState(strategy_name="complete_workpiece", devices=(
             DeviceState("PLC", False, "未连接"), DeviceState("激光", False, "未连接"), DeviceState("伺服", False, "待确认"))))
@@ -224,7 +224,7 @@ class IndustrialMainWindowTests(unittest.TestCase):
     def test_close_waits_for_safe_stop_and_then_closes(self):
         from model.telemetry.UiState import UiState
         from PySide6.QtGui import QCloseEvent
-        from view.qt.main_window import IndustrialMainWindow
+        from view.main_window import IndustrialMainWindow
 
         controller = FakeController()
         window = IndustrialMainWindow(controller)

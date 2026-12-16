@@ -40,7 +40,7 @@ class RealGraphicsTests(unittest.TestCase):
 
     def setUp(self):
         from PySide6.QtOpenGL import QOpenGLFramebufferObject
-        from view.qt.gl_buffers import PointBuffers
+        from view.gl_buffers import PointBuffers
         gl = self.gl
         self.fbo = QOpenGLFramebufferObject(64, 64)
         self.assertTrue(self.fbo.isValid() and self.fbo.bind())

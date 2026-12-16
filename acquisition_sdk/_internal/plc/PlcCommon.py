@@ -1,18 +1,18 @@
-from model.MovingFrameData import START, END
 import os
-import socket
 import time
+import socket
 from typing import Dict, Optional
+from model.MovingFrameData import START, END
 # import sys
 # # 将项目的根目录添加到 sys.path 中，确保能导入 model 包
 # sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
-from model.MovingFrameData import ReceiveMovingFrameData
-from model.utils.TomlLoader import TomlLoader
 from model.utils.LoggerUtil import logger
+from model.utils.TomlLoader import TomlLoader
+from model.MovingFrameData import ReceiveMovingFrameData
 
 
 class BasePlc:
-    def __init__(self, plc_id: str, config: Dict):
+    def __init__(self, plc_id: str, config: Dict, read_data_config: dict | None = None):
         self.id = plc_id
         self.tcp_ip = config["tcp_ip"]
         self.tcp_port = config["tcp_port"]
@@ -21,7 +21,9 @@ class BasePlc:
         self._tcp_socket: Optional[socket.socket] = None
         self._udp_socket: Optional[socket.socket] = None
 
-        read_data_config = TomlLoader.load(os.path.join(os.getcwd(), "model", "tomls", "ReadDataConfig.toml"))
+        if read_data_config is None:
+            config_dir = os.path.join(os.getcwd(), "model", "tomls")
+            read_data_config = TomlLoader.load(os.path.join(config_dir, "ReadDataConfig.toml"))
         poll_timeout_ms = float(read_data_config.get("socket_recv_poll_timeout_ms", 50))
         max_attempts = int(read_data_config.get("socket_recv_max_attempts", 3))
         if poll_timeout_ms <= 0 or max_attempts <= 0:
@@ -151,8 +153,12 @@ class BasePlc:
 
 
 class PlcManager:
-    def __init__(self, config_path: str):
+    def __init__(self, config_path: str, read_data_config: dict | None = None):
         self.config = TomlLoader.load(config_path)
+        if read_data_config is None:
+            config_dir = os.path.dirname(config_path)
+            read_data_config = TomlLoader.load(os.path.join(config_dir, "ReadDataConfig.toml"))
+        self.read_data_config = read_data_config
         self.plc: Dict[str, BasePlc] = {}
         self._init_plc()
         self.get_plc("1")
@@ -161,7 +167,7 @@ class PlcManager:
         for plc_id, cfg in self.config.items():
             if plc_id not in ["1", "2", "3", "4", "5"]:
                 continue
-            self.plc[plc_id] = BasePlc(plc_id, cfg)
+            self.plc[plc_id] = BasePlc(plc_id, cfg, self.read_data_config)
 
     def get_plc(self, plc_id: str) -> BasePlc:
         if plc_id not in self.plc:

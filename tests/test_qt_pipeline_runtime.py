@@ -3,6 +3,37 @@ from unittest.mock import patch
 
 
 class PipelineRuntimeTests(unittest.TestCase):
+    def test_strategies_share_parameters_and_keep_their_machine_files(self):
+        import shutil
+        import tempfile
+        from pathlib import Path
+
+        from control.PipelineRuntime import PipelineRuntime
+        from model.motionplan.complete_workpiece.MotionCompleteWorkpiecePlanning import MotionCompleteWorkpiecePlanning
+        from model.motionplan.frame_by_frame.MotionFrameByFramePlanning import MotionFrameByFramePlanning
+        from model.utils.MachineConfigUtil import get_machine_config_path
+        from model.utils.StrategyUtil import STRATEGY_CODE_MAP
+        from model.utils.TomlLoader import TomlLoader
+
+        source = Path(__file__).resolve().parents[1] / "model" / "tomls"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "tomls"
+            shutil.copytree(source, root)
+            read_config_path = str(root / "ReadDataConfig.toml")
+            TomlLoader.save({"lidar_scan_speed": 10}, read_config_path)
+            TomlLoader.save({"spray_pos_tolerance": 11}, str(root / "SprayConfig.toml"))
+            for code, strategy in STRATEGY_CODE_MAP.items():
+                TomlLoader.save({"strategy_name": code}, str(root / "ModeConfig.toml"))
+                runtime = PipelineRuntime(config_dir=str(root))
+                self.assertEqual(strategy, runtime.strategy_name)
+                self.assertEqual(9 + code, runtime.chain_speed)
+                self.assertEqual(root / f"MachineConfig{code}.toml", Path(get_machine_config_path(str(root), strategy)))
+                runtime.configuration_service.save_chain_speed(10 + code)
+
+            self.assertEqual(13, TomlLoader.load(read_config_path)["lidar_scan_speed"])
+            self.assertEqual(11, MotionFrameByFramePlanning(config_dir=root).motion_to_target.tolerance)
+            self.assertEqual(11, MotionCompleteWorkpiecePlanning(config_dir=root).motion_to_target.tolerance)
+
     def test_invalid_machine_configuration_is_rejected_before_any_worker_starts(self):
         import tempfile
         from pathlib import Path

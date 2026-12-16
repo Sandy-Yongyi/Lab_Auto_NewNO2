@@ -40,8 +40,8 @@
 ├─ view/                                # 开放：Qt界面、参数展示、点云显示
 └─ model/                               # 开放：项目业务和配置
    ├─ MovingFrameData.py                # 项目PLC收发报文和协议常量
-   ├─ gun_distributors/                 # 分枪工厂、各类设备分枪规则
    ├─ motionplan/                       # 运动规划、轴映射、联锁辅助
+   │  └─ complete_workpiece/gun_distributors/  # 分枪入口和各设备规则
    ├─ runtime/                          # 启动、自检、进程健康及停机
    ├─ telemetry/                        # 界面状态收集和数据结构
    ├─ utils/                            # 公共工具、配置读写和校验
@@ -93,7 +93,7 @@ py -3.11 -m venv .venv
 ## 4. 系统如何协作
 
 ```text
-Qt界面（view/qt）
+Qt界面（view）
     ↕ 用户操作 / 状态展示
 ControlCenter → PipelineRuntime（control）
     ├─ 采集进程：SDK LidarAcquisitionProcess
@@ -150,11 +150,11 @@ SDK依然会导入开放的报文、分枪和公共工具，所以 `.pyd` 不是
 
 | 需求 | 开放修改位置 | 需要重编SDK吗 |
 | --- | --- | --- |
-| 修改界面、按钮、参数名称和可见项 | `view/qt/`；参数展示 `MachineConfigSchema.py` | 否 |
+| 修改界面、按钮、参数名称和可见项 | `view/`；参数展示 `MachineConfigSchema.py` | 否 |
 | 修改项目启停、队列、控制指令调度 | `control/` | 否 |
 | 修改PLC报文、字段、帧头尾 | `model/MovingFrameData.py`，同步PLC程序和收发调用 | 否；通用编解码不支持的新类型需SDK方处理 |
-| 修改轴顺序、设备布局、运动规划 | `model/motionplan/`，特别是 `MachineAxisMap.py`，同步设备配置 | 否 |
-| 修改完整工件分枪规则 | `model/gun_distributors/GunDistributor.py`及具体分配器 | 否 |
+| 修改轴顺序、设备布局、运动规划 | `model/motionplan/`，特别是 `motionutil/MachineAxisMap.py`，同步设备配置 | 否 |
+| 修改完整工件分枪规则 | `model/motionplan/complete_workpiece/gun_distributors/` 下的分枪入口及分配器 | 否 |
 | 修改公共配置读写/范围校验 | `model/utils/`，参数展示规则同时调整 | 否 |
 | 调整现有算法公开参数 | 十份 `model/tomls/*.toml` | 否 |
 | 更换雷达协议、改私有滤波/分区/保存实现 | 向SDK维护方提出需求 | 是 |
@@ -323,7 +323,7 @@ SDK依然会导入开放的报文、分枪和公共工具，所以 `.pyd` 不是
 
 ### 7.8 MachineConfig1/2/3.toml：每台设备实际参数
 
-`[0]`、`[1]`等表代表设备SN；`MachineConfig2`中的 `[1.flat]`、`[2.flat]` 是平板专用覆盖值，按相关分枪/规划分支使用，不是另一台设备。修改公共值前检查是否被flat值覆盖；有键不代表当前设备一定执行对应动作。
+`[0]`、`[1]`等表代表设备SN；`MachineConfig2.toml` 中的 `[1.flat]`、`[2.flat]` 是平板专用覆盖值，按相关分枪/规划分支使用，不是另一台设备。修改公共值前检查是否被flat值覆盖；有键不代表当前设备一定执行对应动作。
 
 | 参数 | 修改后的作用 |
 | --- | --- |

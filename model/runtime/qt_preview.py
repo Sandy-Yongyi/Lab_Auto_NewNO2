@@ -7,8 +7,8 @@ import sys
 from PySide6.QtWidgets import QApplication
 
 from model.telemetry.UiState import DeviceState, LogEvent, TaskState, UiState
-from view.qt.QtUiBridge import QtUiBridge
-from view.qt.main_window import IndustrialMainWindow
+from view.QtUiBridge import QtUiBridge
+from view.main_window import IndustrialMainWindow
 from model.runtime.app_bootstrap import prepare_environment
 
 

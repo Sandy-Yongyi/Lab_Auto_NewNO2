@@ -1,11 +1,11 @@
-from collections import defaultdict
-from itertools import count
 import os
-from typing import List
 import numpy as np
+from typing import List
+from itertools import count
+from collections import defaultdict
 from model.utils.LoggerUtil import logger
-from model.utils.MachineConfigUtil import normalize_offset_value
 from model.utils.TomlLoader import TomlLoader
+from model.utils.MachineConfigUtil import normalize_offset_value
 from acquisition_sdk._internal.dataprocess.DataFilter import DataFilter
 from acquisition_sdk._internal.dataprocess.DataSplitting import DataSplitting
 from acquisition_sdk._internal.dataprocess.complete_workpiece.DataPartitionStatic import DataPartitionStatic
@@ -15,13 +15,14 @@ from acquisition_sdk._internal.formats.complete_workpiece.BlockDataFormat import
 
 
 class DataFindBlocks:
-    def __init__(self):
+    def __init__(self, process_config=None):
         # self.visualizer = PointCloudVisualizer()
         self.data_filter = DataFilter()
         self.data_split = DataSplitting()
         self.data_partition_static = DataPartitionStatic()
         self.data_partition_auto = DataPartitionAuto()
-        self.process_config = TomlLoader.load(os.getcwd() + "\\model\\tomls\\ProcessConfig.toml")
+        config_path = os.path.join(os.getcwd(), "model", "tomls", "ProcessConfig.toml")
+        self.process_config = process_config if process_config is not None else TomlLoader.load(config_path)
         self.find_y_plane = self.process_config["find_y_plane"]
         self.max_jig_count = self.process_config.get("max_jig_count", 5)
         # if self.process_config["draw_type"] != 0:

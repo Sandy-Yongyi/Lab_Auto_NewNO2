@@ -1,14 +1,15 @@
 """Parent-owned saving resources and a bounded, drain-first shutdown."""
 
-import multiprocessing
-import queue
 import time
+import queue
+import multiprocessing
+from typing import cast
 from collections import deque
-
-from acquisition_sdk._internal.pointcloud.PointCloudSaveProcess import PointCloudSaveProcess
-from acquisition_sdk._internal.pointcloud.PointCloudSaveBuffer import SharedPointCloudPool
 from model.utils.TomlLoader import TomlLoader
 from model.utils.QueueUtil import QueueLimits
+from multiprocessing.queues import Queue as ProcessQueue
+from acquisition_sdk._internal.pointcloud.PointCloudSaveBuffer import SharedPointCloudPool
+from acquisition_sdk._internal.pointcloud.PointCloudSaveProcess import PointCloudSaveProcess
 
 
 class PointCloudSaveService:
@@ -24,9 +25,9 @@ class PointCloudSaveService:
         block_count = int(config.get("point_cloud_save_block_count", 32))
         self.pool = SharedPointCloudPool.create(block_bytes, block_count)
         limits = QueueLimits(config)
-        self.task_queue = limits.create("save_tasks", minimum=block_count + 1)
-        self.ack_queue = limits.create("save_acks", minimum=block_count + 1)
-        self.status_queue = limits.create("save_status")
+        self.task_queue = cast(ProcessQueue, limits.create("save_tasks", minimum=block_count + 1))
+        self.ack_queue = cast(ProcessQueue, limits.create("save_acks", minimum=block_count + 1))
+        self.status_queue = cast(ProcessQueue, limits.create("save_status"))
         self.stop_event = multiprocessing.Event()
         self.heartbeat = multiprocessing.Value('d', time.monotonic(), lock=False)
         self.worker = PointCloudSaveProcess(self.task_queue, self.ack_queue, self.status_queue, self.pool.descriptor, output_dir, viz_queue, self.heartbeat, self.config)

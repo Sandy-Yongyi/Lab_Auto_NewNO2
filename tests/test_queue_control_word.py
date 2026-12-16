@@ -8,9 +8,9 @@ from acquisition_sdk._internal.formats.complete_workpiece.BlockDataFormat import
 from acquisition_sdk._internal.formats.frame_by_frame.AxisFrameDataFormat import AxisData as CloudRow, AxisFrameData
 from acquisition_sdk import FrameQueueManager
 from model.MovingFrameData import ReceiveMovingFrameData, SendMovingFrameData
-from model.motionplan.MotionCompleteWorkpiecePlanning import MotionCompleteWorkpiecePlanning
-from model.motionplan.MotionContinuousBidirectionalPlanning import MotionContinuousBidirectionalPlanning
-from model.motionplan.MotionFrameByFramePlanning import MotionFrameByFramePlanning
+from model.motionplan.complete_workpiece.MotionCompleteWorkpiecePlanning import MotionCompleteWorkpiecePlanning
+from model.motionplan.continuous_bidirectional.MotionContinuousBidirectionalPlanning import MotionContinuousBidirectionalPlanning
+from model.motionplan.frame_by_frame.MotionFrameByFramePlanning import MotionFrameByFramePlanning
 
 
 class QueueControlWordTests(unittest.TestCase):
@@ -84,7 +84,7 @@ class QueueControlWordTests(unittest.TestCase):
     def test_moving_frame_reads_maintained_occupancy_without_scanning_rows(self):
         manager = FrameQueueManager("model/tomls/SystemConfig.toml", stack_size=3, y_min=0, y_max=20, x_min=0, x_max=20)
         planner = MotionFrameByFramePlanning()
-        with patch.object(planner.cleaning_planner.frame_search_helper, "frame_has_data", side_effect=AssertionError("unexpected full scan")):
+        with patch("model.motionplan.motionutil.MotionCleaningPlanning.frame_has_data", side_effect=AssertionError("unexpected full scan")):
             self.assertEqual(0, self.build(planner, frame_queue_manager=manager).Status)
             manager.push_frame("left", AxisFrameData([CloudRow(4, 0, 0)]))
             self.assertEqual(1, self.build(planner, frame_queue_manager=manager).Status)

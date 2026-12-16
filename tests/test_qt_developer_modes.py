@@ -42,7 +42,7 @@ class DeveloperModesTests(unittest.TestCase):
     def test_view_mode_loads_real_txt_into_qt_scene_without_device_or_save_workers(self):
         from PySide6.QtWidgets import QApplication
         from model.runtime.qt_main import build_controller
-        from view.qt.pages import RealtimeControlPage
+        from view.pages import RealtimeControlPage
         qt_app = QApplication.instance() or QApplication([])
         self.addCleanup(lambda: qt_app.processEvents())
         with tempfile.TemporaryDirectory() as directory:
@@ -288,7 +288,7 @@ class DeveloperModesTests(unittest.TestCase):
     def test_view_window_uses_import_controls_and_readonly_configuration(self):
         from PySide6.QtWidgets import QApplication
         from model.runtime.qt_main import build_controller
-        from view.qt.main_window import IndustrialMainWindow
+        from view.main_window import IndustrialMainWindow
         qt_app = QApplication.instance() or QApplication([])
         self.addCleanup(lambda: qt_app.processEvents())
         center = build_controller(control_type=3, data_path="unused.txt")
@@ -301,7 +301,7 @@ class DeveloperModesTests(unittest.TestCase):
 
     def test_all_modes_wait_for_manual_start_or_import(self):
         from model.runtime import qt_main
-        __import__("view.qt.QtUiBridge")
+        __import__("view.QtUiBridge")
         for control_type in (1, 2, 3):
             arguments = ["main.py"]
             if control_type != 2:
@@ -311,8 +311,8 @@ class DeveloperModesTests(unittest.TestCase):
                     patch("model.runtime.qt_main.build_controller"), \
                     patch("PySide6.QtWidgets.QApplication") as application, \
                     patch("PySide6.QtCore.QTimer") as timer, \
-                    patch("view.qt.QtUiBridge.QtUiBridge"), \
-                    patch("view.qt.main_window.IndustrialMainWindow") as window:
+                    patch("view.QtUiBridge.QtUiBridge"), \
+                    patch("view.main_window.IndustrialMainWindow") as window:
                 application.instance.return_value.exec.return_value = 17
                 self.assertEqual(17, qt_main.main())
                 timer.singleShot.assert_not_called()

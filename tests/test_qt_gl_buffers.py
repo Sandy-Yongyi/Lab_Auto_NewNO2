@@ -15,7 +15,7 @@ class PointBufferTests(unittest.TestCase):
         return gl
 
     def test_upload_reuses_buffers_and_release_is_idempotent(self):
-        from view.qt.gl_buffers import PointBuffers
+        from view.gl_buffers import PointBuffers
         gl = self.make_gl()
         buffers = PointBuffers(gl)
         points = np.ones((3, 3), dtype=np.float32)
@@ -31,7 +31,7 @@ class PointBufferTests(unittest.TestCase):
         self.assertFalse(buffers.draw())
 
     def test_partial_upload_failure_releases_both_buffers_and_enables_fallback(self):
-        from view.qt.gl_buffers import PointBuffers
+        from view.gl_buffers import PointBuffers
         gl = self.make_gl()
         gl.glBufferData.side_effect = [None, RuntimeError("GPU allocation failed")]
         buffers = PointBuffers(gl)
@@ -43,7 +43,7 @@ class PointBufferTests(unittest.TestCase):
         self.assertEqual(2, gl.glGenBuffers.call_count)
 
     def test_draw_failure_releases_buffers_and_unbinds_them(self):
-        from view.qt.gl_buffers import PointBuffers
+        from view.gl_buffers import PointBuffers
         gl = self.make_gl()
         buffers = PointBuffers(gl)
         points = np.ones((3, 3), dtype=np.float32)
@@ -64,7 +64,7 @@ class ViewResourceTests(unittest.TestCase):
 
     def test_cleanup_makes_own_context_current_before_deleting_buffers(self):
         from unittest.mock import patch
-        from view.qt.point_cloud_view import QtPointCloudView
+        from view.point_cloud_view import QtPointCloudView
         view = QtPointCloudView()
         context = Mock()
         context.isValid.return_value = True
@@ -82,7 +82,7 @@ class ViewResourceTests(unittest.TestCase):
 
     def test_cleanup_without_context_does_not_call_opengl_delete(self):
         from unittest.mock import patch
-        from view.qt.point_cloud_view import QtPointCloudView
+        from view.point_cloud_view import QtPointCloudView
         view = QtPointCloudView()
         buffers = Mock()
         view._point_buffers = buffers

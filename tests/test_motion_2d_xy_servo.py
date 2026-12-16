@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 
 from acquisition_sdk._internal.formats.frame_by_frame.AxisFrameDataFormat import AxisData as CloudRow, AxisFrameData
-from model.motionplan.Motion2DXYServoFramePlanning import Motion2DXYServoFramePlanning
+from model.motionplan.frame_by_frame.Motion2DXYServoFramePlanning import Motion2DXYServoFramePlanning
 from model.MovingFrameData import ReceiveMovingFrameData
 
 
@@ -107,7 +107,7 @@ class XYServoTests(unittest.TestCase):
         self.assertEqual(0, commands["x"].Speed)
 
     def make_runtime(self):
-        from model.motionplan.MotionFrameByFramePlanning import MotionFrameByFramePlanning
+        from model.motionplan.frame_by_frame.MotionFrameByFramePlanning import MotionFrameByFramePlanning
         right = {**self.config, "sn": 5, "install_orietation": "right"}
         self.plc.Status = 1
         self.plc.Operate = 1 | (1 << 3) | (1 << 6)

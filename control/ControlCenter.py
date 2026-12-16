@@ -4,17 +4,14 @@ The runtime object owns hardware processes.  This class owns the small,
 deterministic state machine that a UI needs: start/stop commands, periodic
 status collection, and a snapshot consumable by either wx or PySide6.
 """
-
 from __future__ import annotations
-
-from collections.abc import Callable
 from queue import Empty
 from typing import Any, Protocol
-
-from model.telemetry.UiState import LogEvent, UiState, TaskState
-from model.motionplan.motionutil.DeviceEnableHelper import validate_enable_transition
-from model.runtime.ShutdownCoordinator import ShutdownCoordinator
+from collections.abc import Callable
 from model.utils.QueueUtil import QueueLimits
+from model.telemetry.UiState import LogEvent, UiState, TaskState
+from model.runtime.ShutdownCoordinator import ShutdownCoordinator
+from model.motionplan.motionutil.DeviceEnableHelper import validate_enable_transition
 
 
 class RuntimePort(Protocol):
@@ -72,6 +69,10 @@ class ControlCenter:
     @property
     def control_queue(self):
         return getattr(self._runtime, "control_queue", None)
+
+    @property
+    def config_dir(self) -> str | None:
+        return getattr(self._runtime, "toml_path", None)
 
     def is_password_required(self) -> bool:
         checker = getattr(self._runtime, "is_password_required", None)

@@ -136,7 +136,7 @@ strategy_name = 1
 
 TOML 中填写整数 `1/2/3`，内部模块之间使用策略名称字符串。更详细的开发入口和 TXT 规则见 [开发运行方式](docs/qt-developer-modes.md)。
 
-策略 1 的内外顶/底分别由 `MotionInOutUpPlanning`、`MotionInOutDownPlanning` 规划，上下梁识别仍由独立数据处理功能块完成；两类设备共用 `motionutil/InOutFramePlanningBase` 的等待和往复状态机。详细规则见 [横梁检测](docs/beam-detection.md)、[内外顶规划](docs/inout-up-planning.md)、[内外底规划](docs/inout-down-planning.md)。
+策略 1 的内外顶/底分别由 `MotionInOutUpPlanning`、`MotionInOutDownPlanning` 规划，上下梁识别仍由独立数据处理功能块完成；两类设备共用 `frame_by_frame/InOutFramePlanningBase` 的等待和往复状态机。详细规则见 [横梁检测](docs/beam-detection.md)、[内外顶规划](docs/inout-up-planning.md)、[内外底规划](docs/inout-down-planning.md)。
 
 ## 当前界面
 
@@ -170,24 +170,24 @@ model/
 │  ├─ UiState.py
 │  └─ RuntimeStateCollector.py
 ├─ MovingFrameData.py                # 开放的项目 PLC 报文及协议常量
-├─ gun_distributors/                 # 开放的分枪入口和项目规则
 ├─ motionplan/                       # 开放的运动规划与轴映射
+│  └─ complete_workpiece/gun_distributors/  # 开放的分枪入口和项目规则
 ├─ tomls/                            # 开放配置
 └─ utils/                            # 配置及公共工具
    ├─ ConfigurationService.py
    └─ MachineConfiguration.py
-view/qt/                             # Qt 界面、授权和 OpenGL 点云视图
+view/                             # Qt 界面、授权和 OpenGL 点云视图
 ├─ QtUiBridge.py                     # 一秒一次的 Qt 状态桥接
 ├─ MachineConfigSchema.py            # 参数名称及显示顺序
 ├─ main_window.py
 └─ pages.py
 ```
 
-旧 `model/plot` 已删除，当前绘图使用 `view/qt/point_cloud_view.py`。旧根目录的 `qt_main.py`、`qt_preview.py`、`app_bootstrap.py`、`deployment_check.py` 已迁入 `model/runtime`，不再保留同名根目录兼容文件。
+旧 `model/plot` 已删除，当前绘图使用 `view/point_cloud_view.py`。旧根目录的 `qt_main.py`、`qt_preview.py`、`app_bootstrap.py`、`deployment_check.py` 已迁入 `model/runtime`，不再保留同名根目录兼容文件。
 
 底层22个实现位于开发源码 `acquisition_sdk/_internal`，上层统一从 `acquisition_sdk` 导入。构建后以单个 `.pyd` 替代SDK源码包；原五个私有目录不再需要。配置仍在 `model/tomls`，其余公开工具仍在 `model/utils`。
 
-调用关系为：Qt 界面 → `ControlCenter` → `PipelineRuntime` → 工作进程；工作进程通过状态队列和公共状态结构向界面反馈。参数显示规则放在 `view/qt`，参数读写和范围校验放在 `model/utils`。详见 [模块目录说明](docs/module-layout.md)。
+调用关系为：Qt 界面 → `ControlCenter` → `PipelineRuntime` → 工作进程；工作进程通过状态队列和公共状态结构向界面反馈。参数显示规则放在 `view`，参数读写和范围校验放在 `model/utils`。详见 [模块目录说明](docs/module-layout.md)。
 
 ## 进程与通信
 
@@ -252,13 +252,15 @@ view/qt/                             # Qt 界面、授权和 OpenGL 点云视图
 | `MachineConfig3.toml` | 策略 3 的设备参数 |
 | `SprayConfig.toml` | 运动容差和喷涂参数范围 |
 
+配置集中在 `model/tomls/`。三个策略共用采集、处理和喷涂配置，设备参数由 `ModeConfig.toml` 选择对应的 `MachineConfig1/2/3.toml`。
+
 `translate_data_origin=1` 使用同一原点。实时逐帧各方向在统一坐标系下按 `combined_*` 滤波，仍分别建帧。`translate_data_origin=2` 使用独立原点。底部激光由 `down_lidar_ids` 指定，只配置一个物理 ID，两路输出共用底部坐标系。左右窗口重叠时，同一点可进入两路。
 
 `radius_threshold` 定义近距离点的半径上限，只统计 `0 < radius < radius_threshold` 的点。任一台激光的点数严格大于 `radius_num` 时判为遮挡。`down_scan_points_threshold` 用于判断底部扫描是否有效。
 
 `pulse_to_mm` 表示每毫米脉冲数。链条实际速度来自报文 `ChainSpeed`，`lidar_scan_speed` 控制扫描和回零速度。
 
-策略 1 的 SN 0～2 对应左侧内外顶、内外底、二维；SN 3～5 对应右侧三台设备。显示哪些参数由 `view/qt/MachineConfigSchema.py` 决定，保存沿用配置合并和参数范围校验，不删除未显示的配置项。
+策略 1 的 SN 0～2 对应左侧内外顶、内外底、二维；SN 3～5 对应右侧三台设备。显示哪些参数由 `view/MachineConfigSchema.py` 决定，保存沿用配置合并和参数范围校验，不删除未显示的配置项。
 
 ## PLC 报文字段
 

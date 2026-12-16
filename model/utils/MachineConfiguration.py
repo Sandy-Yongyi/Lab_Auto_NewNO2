@@ -2,17 +2,18 @@ import os
 from model.utils.TomlLoader import TomlLoader
 from model.utils.LoggerUtil import logger
 from model.utils.MachineConfigUtil import get_machine_config_path, normalize_machine_offset_values, validate_machine_params
-from model.motionplan.MachineAxisMap import get_axis_position_limits, get_axis_speed_limit
+from model.motionplan.motionutil.MachineAxisMap import get_axis_position_limits, get_axis_speed_limit
 
 
 def _load_range(cfg: dict, key: str, default_min: int, default_max: int):
     return cfg.get(f"{key}_min", default_min), cfg.get(f"{key}_max", default_max)
 
 
-def _get_param_range_rules(sn: int | None = None, strategy_name="frame_by_frame"):
+def _get_param_range_rules(sn: int | None = None, strategy_name="frame_by_frame", config_dir=None):
     """加载参数范围。距离类来自 SprayConfig，速度类来自当前设备 max_limit_speed。"""
-    spray_config_path = os.path.join(os.getcwd(), "model", "tomls", "SprayConfig.toml")
-    machine_cfg = load_machine_config_for_ui(sn, strategy_name) if sn is not None else {}
+    config_dir = config_dir or os.path.join(os.getcwd(), "model", "tomls")
+    spray_config_path = os.path.join(config_dir, "SprayConfig.toml")
+    machine_cfg = load_machine_config_for_ui(sn, strategy_name, config_dir=config_dir) if sn is not None else {}
     x_speed_max = get_axis_speed_limit(machine_cfg, "x", 620) if machine_cfg else 620
     y_speed_max = get_axis_speed_limit(machine_cfg, "y", 590) if machine_cfg else 590
     z_speed_max = get_axis_speed_limit(machine_cfg, "z", 240) if machine_cfg else 240
@@ -93,8 +94,8 @@ def _get_param_range_rules(sn: int | None = None, strategy_name="frame_by_frame"
 FLAT_CONFIG_KEY = "flat"
 
 
-def _get_toml_path(strategy_name: str) -> str:
-    config_dir = os.path.join(os.getcwd(), "model", "tomls")
+def _get_toml_path(strategy_name: str, config_dir=None) -> str:
+    config_dir = config_dir or os.path.join(os.getcwd(), "model", "tomls")
     return get_machine_config_path(config_dir, strategy_name)
 
 
@@ -133,13 +134,13 @@ def _normalize_ui_values_for_save(values: dict) -> dict:
     return normalized
 
 
-def load_machine_config_for_ui(sn: int, strategy_name="frame_by_frame") -> dict:
-    cfg = TomlLoader.load(_get_toml_path(strategy_name))
+def load_machine_config_for_ui(sn: int, strategy_name="frame_by_frame", *, config_dir=None) -> dict:
+    cfg = TomlLoader.load(_get_toml_path(strategy_name, config_dir))
     return _normalize_config_for_ui(cfg.get(str(sn), {}))
 
 
-def list_machine_devices(strategy_name="frame_by_frame") -> list[tuple[int, str]]:
-    config = TomlLoader.load(_get_toml_path(strategy_name))
+def list_machine_devices(strategy_name="frame_by_frame", *, config_dir=None) -> list[tuple[int, str]]:
+    config = TomlLoader.load(_get_toml_path(strategy_name, config_dir))
     return sorted(
         (int(sn), str(values.get("type", "")))
         for sn, values in config.items()
@@ -147,9 +148,9 @@ def list_machine_devices(strategy_name="frame_by_frame") -> list[tuple[int, str]
     )
 
 
-def save_machine_config_from_ui(sn: int, values: dict, control_queue=None, strategy_name="frame_by_frame"):
+def save_machine_config_from_ui(sn: int, values: dict, control_queue=None, strategy_name="frame_by_frame", *, config_dir=None):
     """保存机器配置并通知PLC进程"""
-    param_range_rules = _get_param_range_rules(sn, strategy_name)
+    param_range_rules = _get_param_range_rules(sn, strategy_name, config_dir)
     if strategy_name == "continuous_bidirectional":
         for key, value in values.items():
             if key in param_range_rules:
@@ -160,7 +161,7 @@ def save_machine_config_from_ui(sn: int, values: dict, control_queue=None, strat
     else:
         _validate_params(values, param_range_rules)
         normalized_values = _normalize_ui_values_for_save(values)
-    toml_path = _get_toml_path(strategy_name)
+    toml_path = _get_toml_path(strategy_name, config_dir)
     _save_to_toml(sn, normalized_values, toml_path, english=strategy_name == "continuous_bidirectional")
     if control_queue is not None:
         _notify_plc(sn, normalized_values, control_queue, toml_path, english=strategy_name == "continuous_bidirectional")

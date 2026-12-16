@@ -6,9 +6,9 @@ import unittest
 from types import SimpleNamespace
 
 
-from model.motionplan.MachineAxisMap import LIDAR_AXIS_MAP
-from model.motionplan.MotionContinuousBidirectionalPlanning import MotionContinuousBidirectionalPlanning
-from model.motionplan.MotionCleaningPlanning import MotionCleaningPlanning
+from model.motionplan.motionutil.MachineAxisMap import LIDAR_AXIS_MAP
+from model.motionplan.continuous_bidirectional.MotionContinuousBidirectionalPlanning import MotionContinuousBidirectionalPlanning
+from model.motionplan.motionutil.MotionCleaningPlanning import MotionCleaningPlanning
 from model.MovingFrameData import AxisData, ReceiveMovingFrameData, SendMovingFrameData
 from model.utils.TomlLoader import TomlLoader
 from control.PlcCommunicationProcess import PlcCommunicationProcess

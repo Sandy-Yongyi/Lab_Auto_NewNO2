@@ -2,8 +2,8 @@ import unittest
 from types import SimpleNamespace
 
 from model.MovingFrameData import ReceiveMovingFrameData
-from model.motionplan.MotionFrameByFramePlanning import MotionFrameByFramePlanning
-from model.motionplan.MotionCompleteWorkpiecePlanning import MotionCompleteWorkpiecePlanning
+from model.motionplan.frame_by_frame.MotionFrameByFramePlanning import MotionFrameByFramePlanning
+from model.motionplan.complete_workpiece.MotionCompleteWorkpiecePlanning import MotionCompleteWorkpiecePlanning
 
 
 class ReturnEnableTests(unittest.TestCase):

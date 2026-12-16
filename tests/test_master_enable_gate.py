@@ -22,7 +22,7 @@ class MasterEnableGateTests(unittest.TestCase):
         from dataclasses import replace
         from PySide6.QtWidgets import QApplication
         from model.telemetry.UiState import UiState, DeviceState
-        from view.qt.pages import DeviceControlPage
+        from view.pages import DeviceControlPage
         app = QApplication.instance() or QApplication([])
         self.addCleanup(app.processEvents)
         sent = []
@@ -69,7 +69,7 @@ class MasterEnableGateTests(unittest.TestCase):
 
     def test_safe_feedback_checks_every_axis_and_rejects_unknown_mapping(self):
         from control.PlcCommunicationProcess import PlcCommunicationProcess
-        from model.motionplan.MotionToTarget import MotionToTarget
+        from model.motionplan.motionutil.MotionToTarget import MotionToTarget
         from model.MovingFrameData import ReceiveMovingFrameData
         p = PlcCommunicationProcess.__new__(PlcCommunicationProcess)
         p.strategy_name = "frame_by_frame"

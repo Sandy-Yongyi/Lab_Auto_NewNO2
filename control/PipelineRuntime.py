@@ -5,32 +5,30 @@ polls this object through ``ControlCenter`` instead of using wx timers.
 """
 
 from __future__ import annotations
-
-import multiprocessing
 import os
-import queue
 import time
-from collections import deque
-from dataclasses import replace
+import queue
+import multiprocessing
 from math import isfinite
 from typing import Any, cast
-
-from model.utils.ConfigurationService import ConfigurationService
+from collections import deque
+from dataclasses import replace
+from acquisition_sdk import DataFilter
+from model.utils.TomlLoader import TomlLoader
 from acquisition_sdk import LidarAcquisitionProcess
-from control.PlcCommunicationProcess import PlcCommunicationProcess
-from model.utils.QueueUtil import DropOldestQueue, FaultOnFullQueue, QueueLimits
-from model.telemetry.RuntimeStateCollector import RuntimeStateCollector
+from model.utils.UiTelemetry import UiStatusPublisher
+from acquisition_sdk import PointCloudSaveService, stop_pipeline
+from model.utils.MachineConfigUtil import get_machine_config_path
+from model.utils.ConfigurationService import ConfigurationService
+from model.utils.LidarDirectionUtil import get_active_lidar_config
 from model.runtime.ProcessHealthMonitor import ProcessHealthMonitor
+from control.PlcCommunicationProcess import PlcCommunicationProcess
 from acquisition_sdk import PointCloudFileProcess, resolve_txt_files
 from model.telemetry.UiState import DeviceState, LidarState, TaskState
-from acquisition_sdk import DataFilter
-from model.utils.LidarDirectionUtil import get_active_lidar_config
+from model.telemetry.RuntimeStateCollector import RuntimeStateCollector
 from model.utils.LoggerUtil import logger, manage_log_files, log_directory
-from acquisition_sdk import PointCloudSaveService, stop_pipeline
+from model.utils.QueueUtil import DropOldestQueue, FaultOnFullQueue, QueueLimits
 from model.utils.StrategyUtil import is_complete_workpiece_mode, strategy_name_from_code
-from model.utils.TomlLoader import TomlLoader
-from model.utils.MachineConfigUtil import get_machine_config_path
-from model.utils.UiTelemetry import UiStatusPublisher
 
 
 class SubprocessRedirect:
@@ -73,12 +71,13 @@ class PipelineRuntime:
         self.data_name = data_name
         self.toml_path = config_dir or os.path.join(os.getcwd(), "model", "tomls")
         self.mode_config_path = os.path.join(self.toml_path, "ModeConfig.toml")
-        self.configuration_service = ConfigurationService(os.path.join(self.toml_path, "ReadDataConfig.toml"), self.mode_config_path)
-        self.read_data_config = self.configuration_service.load_read_data()
         self.mode_config = TomlLoader.load(self.mode_config_path)
+        self.strategy_name = strategy_name_from_code(self.mode_config.get("strategy_name"))
+        self.read_data_config_path = os.path.join(self.toml_path, "ReadDataConfig.toml")
+        self.configuration_service = ConfigurationService(self.read_data_config_path, self.mode_config_path)
+        self.read_data_config = self.configuration_service.load_read_data()
         self.sys_config = TomlLoader.load(os.path.join(self.toml_path, "SystemConfig.toml"))
         self.configured_lidars = self._load_configured_lidars()
-        self.strategy_name = strategy_name_from_code(self.mode_config.get("strategy_name"))
         self.chain_speed = int(self.read_data_config.get("lidar_scan_speed", 25))
         self.process_heartbeat_interval_s = float(self.read_data_config.get("process_heartbeat_interval_s", 1))
         self.process_unresponsive_timeout_s = int(self.read_data_config.get("process_unresponsive_timeout_s", 60))
@@ -189,7 +188,7 @@ class PipelineRuntime:
         else:
             self.running = True
         if self.control_type == 2 and spray_mode == 0:
-            self.save_service = PointCloudSaveService.from_config_file(os.path.join(self.toml_path, "ReadDataConfig.toml"), os.path.join(os.getcwd(), "data", "points"), viz_queue,)
+            self.save_service = PointCloudSaveService.from_config_file(self.read_data_config_path, os.path.join(os.getcwd(), "data", "points"), viz_queue,)
             self.save_service.start()
             self._register(self.save_service.worker, self.save_service.heartbeat)
             heartbeat = self._heartbeat()
@@ -223,7 +222,7 @@ class PipelineRuntime:
         plc = PlcCommunicationProcess.create(
             strategy_name=self.strategy_name, raw_data_queue=raw_data_queue, pulse_queue=pulse_queue,
             control_queue=self.control_queue, machine_data_queue=machine_data_queue, heartbeat=heartbeat,
-            heartbeat_interval_s=self.process_heartbeat_interval_s,
+            heartbeat_interval_s=self.process_heartbeat_interval_s, config_dir=self.toml_path,
         )
         plc.lidar_status_queue = getattr(self.lidar_acquisition, "lidar_status_queue", None)
         plc.daemon = True

@@ -31,7 +31,7 @@
 ### Task 1: 接口和迁移约束测试
 
 Files: 新建 tests/test_sdk_contract.py；修改tests/test_module_layout.py的布局契约（不改业务断言）。
-Interfaces: acquisition_sdk公开对象、model.MovingFrameData、model.gun_distributors.GunDistributor；tools.build_sdk.get_private_sources()返回22个Path。
+Interfaces: acquisition_sdk公开对象、model.MovingFrameData、model.gun_distributors.complete_workpiece.GunDistributor；tools.build_sdk.get_private_sources()返回22个Path。
 
 - [x] 写冷导入、两种类型身份、开放导入、22源清单、旧五包无源文件和上层无私有import测试。
 - [x] 运行并确认SDK/构建工具缺失导致失败。

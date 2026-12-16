@@ -9,7 +9,7 @@ import numpy as np
 
 from acquisition_sdk import BlockData, DataFindBlocks, DataPartitionWholeCloud, JigData, OutsideData
 from control.DataProcessingProcess import DataProcessingProcess
-from view.qt.box_geometry import REGION_COLORS, box_geometry
+from view.box_geometry import REGION_COLORS, box_geometry
 
 
 def panel(axis, position, first, second):
