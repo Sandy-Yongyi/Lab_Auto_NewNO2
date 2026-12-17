@@ -1,6 +1,5 @@
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
 
 from acquisition_sdk._internal.formats.frame_by_frame.AxisFrameDataFormat import AxisData as CloudRow, AxisFrameData
 from model.motionplan.frame_by_frame.MotionInOutDownPlanning import MotionInOutDownPlanning
@@ -145,33 +144,6 @@ class InOutDownTests(unittest.TestCase):
         self.assertEqual((300, 300, 150, 250), (commands["y1"].Pos, commands["y2"].Pos, commands["y1"].Speed, commands["x2"].Speed))
         commands = self.move(x_pos_speed=0)
         self.assertEqual((0, 0), (commands["x1"].Status, commands["x2"].Status))
-
-
-class InOutDownDispatchTests(unittest.TestCase):
-    def test_configured_origins_enabled_only_dispatch_and_close_reset(self):
-        from model.motionplan.frame_by_frame.MotionFrameByFramePlanning import MotionFrameByFramePlanning
-        from model.utils.TomlLoader import TomlLoader
-
-        config = TomlLoader.load("model/tomls/MachineConfig1.toml")
-        self.assertEqual([1300, 1600], config["1"]["origin_pos"])
-        self.assertEqual([1300, 1600], config["4"]["origin_pos"])
-        planner = MotionFrameByFramePlanning()
-        stacks = {side: [AxisFrameData([CloudRow(y, 1800, 1500) for y in (1800, 1810, 3000, 3010)]) for _ in range(400)] for side in ("left", "right")}
-        proc = SimpleNamespace(machine_config=config, num_devices=6, runtime_machine_config={}, device_enable_mask=1, plc_data=ReceiveMovingFrameData(Status=3),
-                               last_operate_state=0, device_returning_to_origin=dict.fromkeys(range(6), False), device_origin_complete={},
-                               frame_queue_manager=SimpleNamespace(frame_stack=stacks), mode_config={"spray_mode": 0}, lidar_status=0, raw_data_timeout_active=False)
-        with patch.object(planner.inout_down_planner, "auto_inout_down_move", wraps=planner.inout_down_planner.auto_inout_down_move) as move:
-            planner.build_moving_frame(proc)
-            move.assert_not_called()
-            proc.device_enable_mask = 1 | (1 << 2) | (1 << 5)
-            output = planner.build_moving_frame(proc)
-            self.assertEqual(2, move.call_count)
-            self.assertEqual((1, 1, 1, 1), tuple(output.AxisList[i].Status for i in (5, 7, 15, 17)))
-            proc.device_enable_mask = 1
-            output = planner.build_moving_frame(proc)
-            self.assertEqual(2, move.call_count)
-            self.assertTrue(all(output.AxisList[i].Status == 0 for i in (5, 7, 15, 17)))
-            self.assertEqual({}, planner.inout_down_planner._states)
 
 
 if __name__ == "__main__":

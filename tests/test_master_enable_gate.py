@@ -77,9 +77,9 @@ class MasterEnableGateTests(unittest.TestCase):
         p.plc_data = ReceiveMovingFrameData()
         p.machine_config = {"2": dict(type="H2D_XYservo", install_orietation="left", axis_type=["y", "x"], safe_pos=[0, 0])}
         self.assertTrue(p._all_devices_at_safe())
-        p.plc_data.AxisList[8].Pos = 100
+        p.plc_data.AxisList[37].Pos = 100
         self.assertFalse(p._all_devices_at_safe())
-        p.plc_data.AxisList[8].Pos = 0
+        p.plc_data.AxisList[37].Pos = 0
         p.machine_config["2"]["type"] = "unknown"
         self.assertFalse(p._all_devices_at_safe())
 

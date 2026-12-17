@@ -318,7 +318,8 @@ class ChainControlPanel(Panel):
 
 
 class DeviceControlPage(QWidget):
-    DEVICE_NAMES = ("左侧内外顶", "左侧内外底", "左侧二维", "右侧内外顶", "右侧内外底", "右侧二维")
+    DEVICE_TYPES = ("in_rotate", "xn_side", "xn_updown", "H2D_XYservo") * 2
+    DEVICE_NAMES = ("左侧内翻转轴", "左侧侧面云雀", "左侧顶底云雀", "左侧伺服二维", "右侧内翻转轴", "右侧侧面云雀", "右侧顶底云雀", "右侧伺服二维")
 
     def __init__(self, controller, parent=None):
         super().__init__(parent)
@@ -350,15 +351,16 @@ class DeviceControlPage(QWidget):
             self.device_grid.addWidget(label, 1, column)
             self.device_grid.setColumnStretch(column, 1)
         self.device_buttons = []
+        devices_per_side = len(self.DEVICE_NAMES) // 2
         for index, name in enumerate(self.DEVICE_NAMES):
             button = ControlButton(name)
             button.setCheckable(True)
             button.clicked.connect(self._send)
             self.device_buttons.append(button)
-            self.device_grid.addWidget(button, index % 3 + 2, index // 3)
+            self.device_grid.addWidget(button, index % devices_per_side + 2, index // devices_per_side)
         panel.content_layout.addLayout(self.device_grid)
         layout.addWidget(panel)
-        self.chain_control_panel = ChainControlPanel(controller, (self.device_buttons[0], self.device_buttons[3]))
+        self.chain_control_panel = ChainControlPanel(controller, (self.device_buttons[0], self.device_buttons[devices_per_side]))
         layout.addWidget(self.chain_control_panel)
         layout.addStretch(1)
         self._sync()
@@ -489,7 +491,7 @@ class DeviceConfigurationPage(QWidget):
         try:
             devices = list_machine_devices(self.strategy_name, config_dir=getattr(self.controller, "config_dir", None))
             for index, (sn, machine_type) in enumerate(devices):
-                standard = self.strategy_name == "frame_by_frame" and 0 <= sn < 6
+                standard = 0 <= sn < len(DeviceControlPage.DEVICE_TYPES) and machine_type == DeviceControlPage.DEVICE_TYPES[sn]
                 name = DeviceControlPage.DEVICE_NAMES[sn] if standard else f"SN {sn} · {machine_type}"
                 button = ControlButton(name)
                 button.setCheckable(True)
@@ -512,7 +514,7 @@ class DeviceConfigurationPage(QWidget):
 
     def _load_device(self) -> None:
         from model.utils.MachineConfiguration import load_machine_config_for_ui
-        from view.MachineConfigSchema import PARAM_LABELS, parameter_order
+        from view.MachineConfigSchema import parameter_order
 
         self.tabs.clear()
         self.fields = {}
@@ -530,11 +532,11 @@ class DeviceConfigurationPage(QWidget):
             self.save_result.setText(f"读取配置失败：{exc}")
             return
         order = parameter_order(sn, config, self.strategy_name)
-        self._add_config_tab("参数", config, self.fields, order)
-        if self.strategy_name == "complete_workpiece" and config.get("type") == "xn_side":
+        flat_order = parameter_order(sn, config, self.strategy_name, flat=True)
+        self._add_config_tab("柜体参数" if flat_order else "参数", config, self.fields, order)
+        if flat_order:
             flat = {**config, **(config.get("flat") or {})}
-            flat.setdefault("z_spray_position", 500)
-            self._add_config_tab("平板参数", flat, self.flat_fields, order + [("z_spray_position", PARAM_LABELS["z_spray_position"])])
+            self._add_config_tab("平板参数", flat, self.flat_fields, flat_order)
         self._loaded_sn = sn
         self._loaded_strategy = self.strategy_name
         self._config_loaded = bool(self.fields)
@@ -557,7 +559,8 @@ class DeviceConfigurationPage(QWidget):
         form.setVerticalSpacing(theme.ui_px(4))
         rows = len(order)
         for index, (key, label) in enumerate(order):
-            field = QLineEdit(str(config.get(key, 100 if key == "x_status_offset" else "")))
+            default = config.get("x_status_offset", 100) if key in ("front_status_offset", "after_status_offset") else ""
+            field = QLineEdit(str(config.get(key, default)))
             field.setStyleSheet(f"padding: {theme.ui_px(4)}px;")
             field.setMinimumWidth(0)
             field.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)

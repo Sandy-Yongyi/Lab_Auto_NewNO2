@@ -20,7 +20,7 @@ class XYServoGeometry:
 
 
 class Motion2DXYServoFramePlanning:
-    """横向二维三枪：按帧窗口定位 X，自动往复 Y。"""
+    """横向二维伺服：按帧窗口定位 X，自动往复 Y。"""
     def __init__(self, read_data_cfg=None, spray_cfg=None, motion_to_target=None):
         config_dir = os.path.join(os.getcwd(), "model", "tomls")
         read_data_cfg = read_data_cfg if read_data_cfg is not None else TomlLoader.load(os.path.join(config_dir, "ReadDataConfig.toml"))
@@ -47,18 +47,20 @@ class Motion2DXYServoFramePlanning:
     def scan_geometry(self, machine_cfg, runtime_cfg, frame_queue_manager):
         count = int(machine_cfg.get("spray_num", 0))
         spacing = int(machine_cfg.get("spray_radius", 0))
-        if count != 3 or spacing <= 0:
-            raise ValueError("H2D_XYservo requires spray_num=3 and positive spray_radius")
+        if count < 1 or spacing <= 0:
+            raise ValueError("H2D_XYservo requires positive spray_num and spray_radius")
         center = int(machine_cfg.get("z_position", 0))
         front = self._parameter(machine_cfg, runtime_cfg, "out_z_front_offset")
         after = self._parameter(machine_cfg, runtime_cfg, "out_z_after_offset")
         if front < 0 or after < 0:
             raise ValueError("Z window offsets must not be negative")
         frames = self.frame_helper.get_side_frames(machine_cfg, frame_queue_manager)
-        rows = list(self._rows(frames, center - spacing * (count - 2) - front, center + spacing * (count - 2) + after))
+        span = spacing * (count - 1) / 2
+        rows = list(self._rows(frames, center - span - front, center + span + after))
         valid = [row for row in rows if row.H_Axis is not None and row.V_Axis_Min is not None]
         half = spacing / 2
-        bands = ((center - half - spacing, center - half), (center - half, center + half), (center + half, center + half + spacing))
+        first_band_start = center - half - span
+        bands = [(first_band_start + i * spacing, first_band_start + (i + 1) * spacing) for i in range(count)]
         mask = sum(1 << i for i, (start, end) in enumerate(bands) if any(self._rows(frames, math.ceil(start), math.ceil(end))))
         if not valid:
             return XYServoGeometry(gun_mask=mask)
@@ -101,7 +103,7 @@ class Motion2DXYServoFramePlanning:
             return {"y": AxisData(), "x": AxisData()}, False
 
     def auto_xy_servo_move(self, machine_cfg, runtime_cfg, plc_data, frame_queue_manager):
-        """三枪局部掩码 bit0/1/2 同时写入 X 轴 Status。"""
+        """将喷枪局部掩码写入 X 轴 Status。"""
         sn = int(machine_cfg["sn"])
         try:
             geometry = self.scan_geometry(machine_cfg, runtime_cfg, frame_queue_manager)
@@ -117,15 +119,20 @@ class Motion2DXYServoFramePlanning:
             y_index = get_axis_index(machine_cfg["type"], machine_cfg["install_orietation"], "y")
             current = int(plc_data.AxisList[y_index].Pos)
             toward_max = self._toward_max.get(sn, True)
-            if current >= high - self.tolerance:
+            # Keep the two arrival zones disjoint even when the scan produces a narrow stroke.
+            tolerance = min(self.tolerance, (high - low - 1) // 2)
+            if current >= high - tolerance:
                 toward_max = False
-            elif current <= low + self.tolerance:
+            elif current <= low + tolerance:
                 toward_max = True
             self._toward_max[sn] = toward_max
             y_cmd = self._axis(machine_cfg, "y", high if toward_max else low, self._parameter(machine_cfg, runtime_cfg, "y_recip_speed"))
             x_target = geometry.x_min - self._parameter(machine_cfg, runtime_cfg, "out_front_x_offset") - int(machine_cfg["x_position"])
             x_cmd = self._axis(machine_cfg, "x", x_target, self._parameter(machine_cfg, runtime_cfg, "x_pos_speed"))
-            x_cmd.Status = geometry.gun_mask if y_cmd.Speed > 0 and x_cmd.Speed > 0 else 0
+            if y_cmd.Speed > 0 and x_cmd.Speed > 0:
+                # PLC AxisData.Status is a signed 16-bit field.
+                mask = geometry.gun_mask & 0xFFFF
+                x_cmd.Status = mask - 0x10000 if mask >= 0x8000 else mask
             self._errors.pop(sn, None)
             return {"y": y_cmd, "x": x_cmd}, x_cmd.Status
         except Exception as exc:

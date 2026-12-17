@@ -18,6 +18,7 @@ from model.utils.TomlLoader import TomlLoader
 from acquisition_sdk import LidarAcquisitionProcess
 from model.utils.UiTelemetry import UiStatusPublisher
 from acquisition_sdk import PointCloudSaveService, stop_pipeline
+from model.motionplan.motionutil.DeviceEnableHelper import DEVICE_ENABLE_MASK
 from model.utils.MachineConfigUtil import get_machine_config_path
 from model.utils.ConfigurationService import ConfigurationService
 from model.utils.LidarDirectionUtil import get_active_lidar_config
@@ -413,7 +414,7 @@ class PipelineRuntime:
             self._manual_chain_requested = True
         if is_enable_request:
             self._enable_request_id += 1
-            mask = int(command["device_enable_mask"]) & 0x7F
+            mask = int(command["device_enable_mask"]) & DEVICE_ENABLE_MASK
             self._requested_device_enable_mask = mask if mask & 1 else 0
 
     def is_password_required(self) -> bool:

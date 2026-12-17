@@ -49,7 +49,7 @@ class IndustrialMainWindowTests(unittest.TestCase):
         for width in (850, 620, 1020):
             page.resize(width, 540)
             self.app.processEvents()
-            for reference, button in ((page.device_buttons[0], chain.direction_buttons), (page.device_buttons[3], chain.motion_buttons)):
+            for reference, button in ((page.device_buttons[0], chain.direction_buttons), (page.device_buttons[4], chain.motion_buttons)):
                 self.assertLessEqual(abs(reference.width() - button.width()), 1)
                 self.assertLessEqual(abs(reference.mapTo(page, reference.rect().topLeft()).x() - button.mapTo(page, button.rect().topLeft()).x()), 1)
             self.assertEqual(chain.direction_buttons.width(), chain.forward_button.width() + chain.reverse_button.width())

@@ -127,10 +127,10 @@ def _normalize_origin_pos_for_save(values: dict) -> dict:
 
 
 def _normalize_ui_values_for_save(values: dict) -> dict:
-    normalized = normalize_machine_offset_values(_normalize_origin_pos_for_save(values))
+    normalized = normalize_machine_offset_values(_normalize_origin_pos_for_save(values), fill_missing=False)
     flat_values = normalized.get(FLAT_CONFIG_KEY)
     if isinstance(flat_values, dict):
-        normalized[FLAT_CONFIG_KEY] = normalize_machine_offset_values(_normalize_origin_pos_for_save(flat_values))
+        normalized[FLAT_CONFIG_KEY] = normalize_machine_offset_values(_normalize_origin_pos_for_save(flat_values), fill_missing=False)
     return normalized
 
 
@@ -180,7 +180,8 @@ def _save_to_toml(sn: int, values: dict, toml_path: str, english=False):
         raise RuntimeError(f"{os.path.basename(toml_path)} 中不存在 SN[{sn}] 配置")
     existing_config = cfg.get(sn_key, {})
     merged_config = {**existing_config, **values}
-    # 更新配置
+    if isinstance(values.get(FLAT_CONFIG_KEY), dict):
+        merged_config[FLAT_CONFIG_KEY] = {**(existing_config.get(FLAT_CONFIG_KEY) or {}), **values[FLAT_CONFIG_KEY]}
     cfg[sn_key] = merged_config
     TomlLoader.save(cfg, toml_path)
 
@@ -192,7 +193,6 @@ def _notify_plc(sn: int, values: dict, control_queue, toml_path: str, english=Fa
         sn_key = str(sn)
         if sn_key in cfg:
             full_config = cfg[sn_key].copy()
-            full_config.update(values)  # UI值覆盖配置文件值
             # 构建通知消息
             config_update_msg = {"machine": {"sn": sn, **full_config}}
             control_queue.put(config_update_msg)

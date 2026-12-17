@@ -78,6 +78,18 @@ max_limit_pos = [1500, 1200, 1500, 180]                           # Z, Y, X, R
 origin_pos = [1500, 1800, 2100, 2400, 2700, 3000, 3300, 3600]     # Y1, Y2, Y3, Y4, Y5, Y6, Y7, Y8
 safe_pos = [0, 0, 0, 0]                                           # Z, Y, X, R
 
+[1.flat]
+out_front_x_offset = 100
+x_pos_speed = 250
+x_recip_speed = 500
+out_up_y_offset = 100
+out_down_y_offset = 100
+y_pos_speed = 100
+y_recip_speed = 500
+out_z_front_offset = 150
+out_z_after_offset = 150
+recip_reduce_distance = 100
+
 [2]
 sn = 2
 type = "xn_updown"                                                # xn_updown顶底仿形
@@ -237,6 +249,18 @@ min_limit_pos = [0, 0, 0, -180]                                   # Z, Y, X, R
 max_limit_pos = [1500, 1200, 1500, 180]                           # Z, Y, X, R
 origin_pos = [1500, 1800, 2100, 2400, 2700, 3000, 3300, 3600]     # Y1, Y2, Y3, Y4, Y5, Y6, Y7, Y8
 safe_pos = [0, 0, 0, 0]                                           # Z, Y, X, R
+
+[5.flat]
+out_front_x_offset = 100
+x_pos_speed = 250
+x_recip_speed = 500
+out_up_y_offset = 100
+out_down_y_offset = 100
+y_pos_speed = 100
+y_recip_speed = 500
+out_z_front_offset = 150
+out_z_after_offset = 150
+recip_reduce_distance = 100
 
 [6]
 sn = 6

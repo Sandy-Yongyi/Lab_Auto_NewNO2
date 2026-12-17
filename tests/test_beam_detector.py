@@ -1,6 +1,4 @@
 import unittest
-from types import SimpleNamespace
-from unittest.mock import patch
 
 from acquisition_sdk._internal.dataprocess.frame_by_frame.BeamDetector import BeamDetector
 from acquisition_sdk._internal.formats.frame_by_frame.AxisFrameDataFormat import AxisData, AxisFrameData
@@ -111,32 +109,6 @@ class BeamDetectorTests(unittest.TestCase):
                            ("beams_min_valid_frames", 0), ("merge_beams", -1), ("beams_width", -1)):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 BeamDetector(dict(self.config, **{key: value}))
-
-
-class BeamDetectionIntegrationTests(unittest.TestCase):
-    def test_inout_devices_delegate_detection_and_unreachable_down_beam_keeps_powder_off(self):
-        from model.motionplan.frame_by_frame.MotionFrameByFramePlanning import MotionFrameByFramePlanning
-        from model.MovingFrameData import ReceiveMovingFrameData
-        from model.utils.TomlLoader import TomlLoader
-
-        planner = MotionFrameByFramePlanning()
-        config = TomlLoader.load("model/tomls/MachineConfig1.toml")
-        stacks = {side: [frame(1000, 1010, 2000, 2010) for _ in range(400)] for side in ("left", "right")}
-        plc = ReceiveMovingFrameData(Status=3)
-        proc = SimpleNamespace(machine_config=config, num_devices=6, runtime_machine_config={}, device_enable_mask=127, plc_data=plc, last_operate_state=0,
-                               device_returning_to_origin=dict.fromkeys(range(6), False), device_origin_complete={}, frame_queue_manager=SimpleNamespace(frame_stack=stacks),
-                               mode_config={"spray_mode": 0}, lidar_status=0, raw_data_timeout_active=False)
-        moving = planner.build_moving_frame(proc)
-        self.assertFalse(hasattr(planner, "beam_results"))
-        down_indices = (*range(4, 8), *range(14, 18))
-        self.assertTrue(all(moving.AxisList[index].Pos == 0 and moving.AxisList[index].Status == 0 for index in down_indices))
-        proc.device_enable_mask = 1
-        with (patch.object(planner.inout_up_planner, "auto_inout_up_move", wraps=planner.inout_up_planner.auto_inout_up_move) as top_move,
-              patch.object(planner.inout_down_planner, "auto_inout_down_move", wraps=planner.inout_down_planner.auto_inout_down_move) as bottom_move):
-            disabled_frame = planner.build_moving_frame(proc)
-            top_move.assert_not_called()
-            bottom_move.assert_not_called()
-        self.assertTrue(all(axis.Status == 0 for axis in disabled_frame.AxisList))
 
 
 if __name__ == "__main__":

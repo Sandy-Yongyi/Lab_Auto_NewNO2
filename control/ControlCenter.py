@@ -11,7 +11,7 @@ from collections.abc import Callable
 from model.utils.QueueUtil import QueueLimits
 from model.telemetry.UiState import LogEvent, UiState, TaskState
 from model.runtime.ShutdownCoordinator import ShutdownCoordinator
-from model.motionplan.motionutil.DeviceEnableHelper import validate_enable_transition
+from model.motionplan.motionutil.DeviceEnableHelper import DEVICE_ENABLE_MASK, validate_enable_transition
 
 
 class RuntimePort(Protocol):
@@ -176,8 +176,8 @@ class ControlCenter:
             self._send_control({"lidar_scan_speed": speed})
 
     def set_device_enable_mask(self, mask: int) -> None:
-        if type(mask) is not int or not 0 <= mask <= 127:
-            raise ValueError("设备使能位必须为 0～127 的整数")
+        if type(mask) is not int or not 0 <= mask <= DEVICE_ENABLE_MASK:
+            raise ValueError(f"设备使能位必须为 0～{DEVICE_ENABLE_MASK} 的整数")
         if not self.running or self.stopping or self.preview_mode:
             raise RuntimeError("请先启动 PLC 通讯")
         if not any(d.name == "PLC" and d.online for d in self._state.devices):

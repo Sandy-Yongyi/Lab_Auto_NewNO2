@@ -26,6 +26,28 @@ class XYServoTests(unittest.TestCase):
                 self.put(index)
                 self.assertEqual(expected, self.planner.scan_geometry(self.config, {}, self.queues).gun_mask)
 
+    def test_even_and_odd_gun_counts_are_centered(self):
+        for count in (2, 4, 5, 6, 7):
+            with self.subTest(count=count):
+                self.config.update(spray_num=count, spray_radius=100)
+                self.frames[:] = [AxisFrameData() for _ in self.frames]
+                first_gun_index = 200 - 5 * (count - 1)
+                self.put(first_gun_index, y=100)
+                self.put(400 - first_gun_index, y=300)
+                geometry = self.planner.scan_geometry(self.config, {}, self.queues)
+                self.assertEqual((100, 300, 1 | (1 << (count - 1))), (geometry.y_min, geometry.y_max, geometry.gun_mask))
+
+    def test_gun_mask_uses_signed_plc_field_without_restricting_geometry(self):
+        self.config.update(spray_num=17, spray_radius=100)
+        self.put(270)
+        self.put(280)
+        geometry = self.planner.scan_geometry(self.config, {}, self.queues)
+        self.assertEqual((1 << 15) | (1 << 16), geometry.gun_mask)
+        commands, status = self.planner.auto_xy_servo_move(self.config, {}, self.plc, self.queues)
+        self.assertEqual(-32768, status)
+        self.assertEqual(-32768, commands["x"].Status)
+        self.assertTrue(commands["x"].to_bytes())
+
     def test_motion_window_offsets_and_gun_window_are_independent(self):
         self.put(125, 100, 400)
         geometry = self.planner.scan_geometry(self.config, {}, self.queues)
@@ -45,24 +67,46 @@ class XYServoTests(unittest.TestCase):
         self.assertEqual((500, 200, 450, 400), (commands["y"].Pos, commands["y"].Speed, commands["x"].Pos, commands["x"].Speed))
         self.assertEqual(2, mask)
         self.assertEqual(2, commands["x"].Status)
-        self.plc.AxisList[8].Pos = 500
+        self.plc.AxisList[37].Pos = 500
         commands, _ = self.planner.auto_xy_servo_move(self.config, {}, self.plc, self.queues)
         self.assertEqual(150, commands["y"].Pos)
-        self.plc.AxisList[8].Pos = 150
+        self.plc.AxisList[37].Pos = 150
         commands, _ = self.planner.auto_xy_servo_move(self.config, {"out_front_x_offset": 100}, self.plc, self.queues)
         self.assertEqual((500, 400), (commands["y"].Pos, commands["x"].Pos))
+
+    def test_single_gun_continues_reciprocating_when_y_window_drops(self):
+        self.config.update(spray_num=1, out_up_y_offset=0, out_down_y_offset=0, max_limit_pos=[1500, 750])
+        self.put(200, 700)
+        self.put(201, 1000)
+        self.plc.AxisList[37].Pos = 700
+        commands, mask = self.planner.auto_xy_servo_move(self.config, {}, self.plc, self.queues)
+        self.assertEqual((1000, 1), (commands["y"].Pos, mask))
+
+        self.put(200, 200)
+        self.put(201, 600)
+        for feedback, target in ((950, 200), (600, 200), (200, 600), (600, 200)):
+            with self.subTest(feedback=feedback):
+                self.plc.AxisList[37].Pos = feedback
+                commands, mask = self.planner.auto_xy_servo_move(self.config, {}, self.plc, self.queues)
+                self.assertEqual((target, 200, 1), (commands["y"].Pos, commands["y"].Speed, mask))
+
+        self.put(201, 205)
+        for feedback, target in ((200, 205), (205, 200)):
+            self.plc.AxisList[37].Pos = feedback
+            commands, _ = self.planner.auto_xy_servo_move(self.config, {}, self.plc, self.queues)
+            self.assertEqual(target, commands["y"].Pos)
 
     def test_position_and_speed_limits_and_right_side_mapping(self):
         self.config.update(sn=5, install_orietation="right", x_pos_speed=1000, y_recip_speed=1000, out_up_y_offset=1000, out_down_y_offset=1000)
         self.put(200, 200, 2000)
-        self.plc.AxisList[18].Pos = 600
+        self.plc.AxisList[76].Pos = 600
         commands, _ = self.planner.auto_xy_servo_move(self.config, {}, self.plc, self.queues)
         self.assertEqual((0, 300, 750, 500), (commands["y"].Pos, commands["y"].Speed, commands["x"].Pos, commands["x"].Speed))
 
     def test_invalid_configuration_and_all_zero_data_never_fire(self):
         self.frames[200] = AxisFrameData([CloudRow(0, 0, 0)])
         self.assertEqual(0, self.planner.scan_geometry(self.config, {}, self.queues).gun_mask)
-        self.config["spray_num"] = 2
+        self.config["spray_num"] = 0
         commands, mask = self.planner.auto_xy_servo_move(self.config, {}, self.plc, self.queues)
         self.assertEqual(0, mask)
         self.assertTrue(all(axis.Speed == 0 and axis.Status == 0 for axis in commands.values()))
@@ -80,7 +124,7 @@ class XYServoTests(unittest.TestCase):
         self.config.update(origin_pos=[100], x_position=100)
         commands, _ = self.planner.auto_xy_servo_move(self.config, {}, self.plc, self.queues)
         self.assertEqual((400, 350), (commands["y"].Pos, commands["x"].Pos))
-        self.plc.AxisList[8].Pos = 400
+        self.plc.AxisList[37].Pos = 400
         commands, _ = self.planner.auto_xy_servo_move(self.config, {}, self.plc, self.queues)
         self.assertEqual(50, commands["y"].Pos)
 
@@ -123,11 +167,11 @@ class XYServoTests(unittest.TestCase):
         self.put(250)
         planner, proc = self.make_runtime()
         frame = planner.build_moving_frame(proc)
-        self.assertEqual((7, 7), (frame.AxisList[9].Status, frame.AxisList[19].Status))
-        self.assertEqual((200, 200), (frame.AxisList[8].Speed, frame.AxisList[18].Speed))
+        self.assertEqual((7, 7), (frame.AxisList[38].Status, frame.AxisList[77].Status))
+        self.assertEqual((200, 200), (frame.AxisList[37].Speed, frame.AxisList[76].Speed))
         self.assertEqual((0, 0), (frame.ChainControl, frame.ChainSpeed))
         restored, _ = type(frame).from_bytes(frame.to_bytes())
-        self.assertEqual((7, 7), (restored.AxisList[9].Status, restored.AxisList[19].Status))
+        self.assertEqual((7, 7), (restored.AxisList[38].Status, restored.AxisList[77].Status))
         self.assertEqual(0x0001, restored.Status & 0xFFFF)
 
     def test_pc_auto_status_bit_does_not_trigger_servo_alarm(self):
@@ -135,11 +179,11 @@ class XYServoTests(unittest.TestCase):
         planner, proc = self.make_runtime()
         proc.plc_data.Status = 3
         frame = planner.build_moving_frame(proc)
-        self.assertEqual((2, 2), (frame.AxisList[9].Status, frame.AxisList[19].Status))
+        self.assertEqual((2, 2), (frame.AxisList[38].Status, frame.AxisList[77].Status))
 
-    def test_disabled_fault_manual_and_cleaning_paths_clear_guns(self):
+    def test_disabled_fault_and_cleaning_paths_clear_guns(self):
         self.put(200)
-        for reason in ("disabled", "servo_fault", "lidar_fault", "timeout", "manual", "cleaning"):
+        for reason in ("disabled", "servo_fault", "lidar_fault", "timeout", "cleaning"):
             with self.subTest(reason=reason):
                 planner, proc = self.make_runtime()
                 if reason == "disabled":
@@ -150,19 +194,17 @@ class XYServoTests(unittest.TestCase):
                     proc.lidar_status = 1
                 elif reason == "timeout":
                     proc.raw_data_timeout_active = True
-                elif reason == "manual":
-                    proc.mode_config["spray_mode"] = 1
                 else:
                     self.plc.Operate |= planner.cleaning_planner.CLEAN_MODE_BIT
                 frame = planner.build_moving_frame(proc)
-                self.assertEqual((0, 0), (frame.AxisList[9].Status, frame.AxisList[19].Status))
+                self.assertEqual((0, 0), (frame.AxisList[38].Status, frame.AxisList[77].Status))
 
     def test_planner_uses_ui_request_and_not_plc_device_bits(self):
         self.put(200)
         planner, proc = self.make_runtime()
         proc.device_enable_mask = 1 | (1 << 6)
         frame = planner.build_moving_frame(proc)
-        self.assertEqual((0, 2), (frame.AxisList[9].Status, frame.AxisList[19].Status))
+        self.assertEqual((0, 2), (frame.AxisList[38].Status, frame.AxisList[77].Status))
         proc.device_enable_mask = 0
         frame = planner.build_moving_frame(proc)
-        self.assertEqual((0, 0), (frame.AxisList[9].Status, frame.AxisList[19].Status))
+        self.assertEqual((0, 0), (frame.AxisList[38].Status, frame.AxisList[77].Status))

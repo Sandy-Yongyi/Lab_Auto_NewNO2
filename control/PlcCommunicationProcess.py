@@ -20,7 +20,7 @@ from model.utils.ProcessHeartbeat import ProcessHeartbeat
 from model.utils.LoggerUtil import check_and_rotate_log, logger
 from model.utils.QueueUtil import DEFAULT_QUEUE_LIMITS, DropOldestQueue
 from model.motionplan.complete_workpiece.gun_distributors.GunDistributor import GunDistributor
-from model.motionplan.motionutil.DeviceEnableHelper import validate_enable_transition
+from model.motionplan.motionutil.DeviceEnableHelper import DEVICE_ENABLE_MASK, validate_enable_transition
 from model.motionplan.frame_by_frame.FrameSearchHelper import get_frame_fifo_step_mm
 from model.motionplan.continuous_bidirectional.ContinuousLidarScan import ContinuousLidarScan
 from model.MovingFrameData import LIDAR_LIST_COUNT, ReceiveMovingFrameData, SendMovingFrameData
@@ -1270,7 +1270,7 @@ class PlcCommunicationProcess(multiprocessing.Process):
 
                 if "device_enable_mask" in msg:
                     mask = msg["device_enable_mask"]
-                    if type(mask) is int and 0 <= mask <= 127:
+                    if type(mask) is int and 0 <= mask <= DEVICE_ENABLE_MASK:
                         self._enable_request_id = msg.get("device_enable_request_id")
                         target = mask if mask & 1 else 0
                         pc_auto = bool(int(self.plc_data.Status) & 2) if getattr(self, "plc_data", None) is not None else None

@@ -56,19 +56,20 @@ class DeviceConfigurationTests(unittest.TestCase):
         self.assertEqual('MachineConfig1.toml', Path(_get_toml_path('frame_by_frame')).name)
         page = DeviceConfigurationPage(SimpleNamespace(strategy_name='frame_by_frame'))
         self.assertEqual([], page.findChildren(QComboBox))
-        self.assertEqual(list(range(6)), list(page.device_buttons))
+        self.assertEqual(list(range(8)), list(page.device_buttons))
         for sn, name in enumerate(DeviceControlPage.DEVICE_NAMES):
             self.assertEqual(name, page.device_buttons[sn].text())
             page.device_buttons[sn].click()
             self.assertEqual(sn, page._loaded_sn)
             self.assertEqual('frame_by_frame', page._loaded_strategy)
-            common = ['out_front_x_offset', 'out_after_x_offset', 'in_front_x_offset', 'in_after_x_offset']
-            tail = ['out_z_front_offset', 'out_z_after_offset', 'search_front_z_offset', 'search_after_z_offset', 'x_pos_speed', 'x_recip_speed', 'y_pos_speed', 'y_recip_speed']
-            expected = (common + ['out_up_y_offset', 'in_up_y_offset'] + tail if sn % 3 == 0 else
-                        common + ['out_down_y_offset', 'in_down_y_offset'] + tail if sn % 3 == 1 else
-                        ['out_front_x_offset', 'out_up_y_offset', 'out_down_y_offset', 'out_z_front_offset',
-                         'out_z_after_offset', 'x_pos_speed', 'y_recip_speed'])
-            self.assertEqual(expected, list(page.fields))
+            if sn in (3, 7):
+                self.assertEqual(
+                    ["out_z_front_offset", "out_z_after_offset", "out_front_x_offset", "x_pos_speed",
+                     "out_up_y_offset", "out_down_y_offset", "y_recip_speed", "y_pos_speed"],
+                    list(page.fields),
+                )
+            expected = list(page.fields)
+            self.assertTrue(expected)
             scroller = page.tabs.widget(0)
             self.assertEqual(len(expected) + 1, scroller.widget().layout().rowCount())
             self.assertIs(page.device_grid.itemAtPosition(sn, 0).widget(), page.device_buttons[sn])
@@ -79,8 +80,30 @@ class DeviceConfigurationTests(unittest.TestCase):
             self.assertTrue(all(not b.styleSheet() for key, b in page.device_buttons.items() if key != sn))
         with patch('model.utils.MachineConfiguration.save_machine_config_from_ui') as save:
             page._save_device()
-        self.assertEqual(5, save.call_args.args[0])
+        self.assertEqual(7, save.call_args.args[0])
         self.assertEqual('frame_by_frame', save.call_args.kwargs['strategy_name'])
+
+    def test_device_fields_and_tabs_follow_strategy(self):
+        from view.MachineConfigSchema import IN_ROTATE_PARAM_KEYS, XN_SIDE_PARAM_KEYS, XN_UPDOWN_PARAM_KEYS, XY_SERVO_PARAM_KEYS
+        from view.pages import DeviceConfigurationPage
+
+        strategies = ("frame_by_frame", "complete_workpiece", "continuous_bidirectional")
+        for mode, strategy in enumerate(strategies, 1):
+            page = DeviceConfigurationPage(SimpleNamespace(strategy_name=strategy))
+            self.addCleanup(page.close)
+            expected_fields = (IN_ROTATE_PARAM_KEYS, XN_SIDE_PARAM_KEYS[mode], XN_UPDOWN_PARAM_KEYS[mode], XY_SERVO_PARAM_KEYS)
+            for sn, fields in enumerate(expected_fields * 2):
+                with self.subTest(strategy=strategy, sn=sn):
+                    page.device_buttons[sn].click()
+                    self.assertEqual(fields, list(page.fields))
+                    self.assertTrue(all(field.text().strip() for field in page.fields.values()))
+                    tabs = [page.tabs.tabText(i) for i in range(page.tabs.count())]
+                    if mode == 2 and sn in (1, 5):
+                        self.assertEqual(["柜体参数", "平板参数"], tabs)
+                        self.assertEqual(XN_SIDE_PARAM_KEYS["2.flat"], list(page.flat_fields))
+                    else:
+                        self.assertEqual(["参数"], tabs)
+                        self.assertFalse(page.flat_fields)
 
     @classmethod
     def setUpClass(cls):
@@ -127,7 +150,7 @@ class DeviceConfigurationTests(unittest.TestCase):
         page.controller.control_queue = queue.Queue()
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "MachineConfig.toml"
-            path.write_text('[1]\ntype = "xn_side"\nx_pos_speed = 300\n[1.flat]\nx_pos_speed = 200\n', encoding="utf-8")
+            path.write_text('[1]\ntype = "xn_side"\nx_pos_speed = 300\n[1.flat]\nx_pos_speed = 200\nz_spray_position = 430\nin_z_front_offset = 230\n', encoding="utf-8")
             with patch("model.utils.MachineConfiguration._get_toml_path", return_value=str(path)), \
                     patch("model.utils.MachineConfiguration._get_param_range_rules", return_value={}):
                 page._save_device()
@@ -137,6 +160,9 @@ class DeviceConfigurationTests(unittest.TestCase):
         message = page.controller.control_queue.get_nowait()["machine"]
         self.assertEqual(1, message["sn"])
         self.assertEqual(240, message["flat"]["x_pos_speed"])
+        self.assertEqual(430, saved["flat"]["z_spray_position"])
+        self.assertEqual(230, saved["flat"]["in_z_front_offset"])
+        self.assertEqual(saved["flat"], message["flat"])
 
     def test_device_list_uses_sn_from_toml_not_combobox_index(self):
         from model.utils.MachineConfiguration import list_machine_devices
@@ -155,8 +181,8 @@ class DeviceConfigurationTests(unittest.TestCase):
         self.assertEqual({}, page.device_buttons)
         self.assertFalse(page.save_button.isEnabled())
 
-        config = {"type": "out_lift", "out_z_front_offset": 150, "out_z_after_offset": 200}
-        with patch("model.utils.MachineConfiguration.list_machine_devices", return_value=[(9, "out_lift")]), \
+        config = {"type": "H2D_XYservo", "out_z_front_offset": 150, "out_z_after_offset": 200}
+        with patch("model.utils.MachineConfiguration.list_machine_devices", return_value=[(9, "H2D_XYservo")]), \
                 patch("model.utils.MachineConfiguration.load_machine_config_for_ui", return_value=config):
             page._reload_devices()
         self.assertEqual(9, page.selected_device_sn)
@@ -172,7 +198,7 @@ class DeviceConfigurationTests(unittest.TestCase):
         self.assertTrue(page.save_button.isEnabled())
         self.assertFalse(hasattr(page, "edit_button"))
         self.assertFalse(hasattr(page, "reload_button"))
-        self.assertEqual("参数", page.tabs.tabText(0))
+        self.assertEqual("柜体参数", page.tabs.tabText(0))
         with patch("model.utils.MachineConfiguration.save_machine_config_from_ui") as save, \
                 patch("view.pages.authorize", return_value=False) as auth:
             page.save_button.click()
