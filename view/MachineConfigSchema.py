@@ -2,6 +2,8 @@
 
 PARAM_LABELS = {
     "tracking": "是否跟踪(0否/1是)",
+    "y_move_min": "Y轴往复下限(mm)",
+    "y_move_max": "Y轴往复上限(mm)",
     "out_front_x_offset": "外侧前X轴偏移(mm)",
     "out_after_x_offset": "外侧后X轴偏移(mm)",
     "in_front_x_offset": "内侧前X轴偏移(mm)",
@@ -37,10 +39,11 @@ IN_ROTATE_PARAM_KEYS = [
 
 XN_SIDE_PARAM_KEYS = {
     1: [
+        "tracking",
         "out_front_x_offset", "out_after_x_offset", "x_pos_speed", "x_recip_speed", "front_status_offset", "after_status_offset",
-        "out_up_y_offset", "out_down_y_offset", "y_pos_speed", "y_recip_speed",
+        "out_up_y_offset", "out_down_y_offset", "y_move_min", "y_move_max", "y_pos_speed", "y_recip_speed",
         "out_z_front_offset", "out_z_after_offset", "z_back_speed", "z_zeroing_speed",
-        "outside_total_cycles", "inside_total_cycles", "recip_reduce_distance",
+        "outside_total_cycles",
     ],
     2: [
         "out_front_x_offset", "out_after_x_offset", "in_front_x_offset", "in_after_x_offset", "x_pos_speed", "x_recip_speed", "front_status_offset", "after_status_offset",

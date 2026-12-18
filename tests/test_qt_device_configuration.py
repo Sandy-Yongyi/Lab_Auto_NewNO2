@@ -105,6 +105,29 @@ class DeviceConfigurationTests(unittest.TestCase):
                         self.assertEqual(["参数"], tabs)
                         self.assertFalse(page.flat_fields)
 
+    def test_frame_side_motion_fields_save_independently_for_both_devices(self):
+        from model.utils.TomlLoader import TomlLoader
+        from view.pages import DeviceConfigurationPage
+
+        values = {"tracking": 1, "y_move_min": 0, "y_move_max": 400, "outside_total_cycles": 2, "front_status_offset": 0, "after_status_offset": 120}
+        with tempfile.TemporaryDirectory() as directory:
+            for name in ("MachineConfig1.toml", "SprayConfig.toml"):
+                (Path(directory) / name).write_bytes((Path("model/tomls") / name).read_bytes())
+            controller = SimpleNamespace(strategy_name="frame_by_frame", config_dir=directory, control_queue=queue.Queue())
+            page = DeviceConfigurationPage(controller)
+            self.addCleanup(page.close)
+            for sn in (1, 5):
+                page.device_buttons[sn].click()
+                for key, value in values.items():
+                    page.fields[key].setText(str(value))
+                page._save_device()
+                saved = TomlLoader.load(str(Path(directory) / "MachineConfig1.toml"))[str(sn)]
+                update = controller.control_queue.get_nowait()["machine"]
+                self.assertEqual(sn, update["sn"])
+                for key, value in values.items():
+                    self.assertEqual(value, saved[key])
+                    self.assertEqual(value, update[key])
+
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QApplication

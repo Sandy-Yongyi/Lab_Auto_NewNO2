@@ -129,7 +129,7 @@ class PlcCommunicationProcess(multiprocessing.Process):
         self.runtime_param_keys = {
             "tracking", "y_move_min", "y_move_max",
             "x_pos_speed", "x_recip_speed", "y_pos_speed", "y_recip_speed", "z_zeroing_speed",
-            "z_spray_position", "x_status_offset",
+            "z_spray_position", "x_status_offset", "front_status_offset", "after_status_offset",
             "outside_total_cycles", "inside_total_cycles",
             "recip_reduce_distance",
             "out_front_x_offset", "out_after_x_offset", "in_front_x_offset", "in_after_x_offset",
