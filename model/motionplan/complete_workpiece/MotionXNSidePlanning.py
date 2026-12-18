@@ -1,5 +1,5 @@
 import os
-from model.motionplan.motionutil.MachineAxisMap import get_axis_map, get_axis_position_limits, get_axis_safe_pos, get_axis_speed_limit, get_axis_current_pos
+from model.motionplan.motionutil.MachineAxisMap import get_axis_map, get_axis_position_limits, get_axis_safe_pos, get_axis_speed_limit, get_axis_current_pos, read_axis_position
 from model.motionplan.complete_workpiece.MotionReciprocate import MotionReciprocate
 from model.motionplan.motionutil.MotionToTarget import MotionToTarget
 from model.motionplan.motionutil.MotionUtil import MotionUtil
@@ -658,7 +658,9 @@ class MotionXNSidePlanning:
         runtime_cfg = ctx["runtime_cfg"]
         plc_data = ctx["plc_data"]
         axis_cmds = self.motiontotarget.hold_current_position(machine_cfg, plc_data)
-        axis_cmds["z"] = self._build_z_axis(machine_cfg, z_target, self._get_safe_z_speed(ctx))
+        if not self.motiontotarget.has_position_feedback(machine_cfg, plc_data):
+            return axis_cmds, False
+        axis_cmds["z"] = self.motiontotarget.build_return_z_axis(machine_cfg, runtime_cfg, plc_data, return_target=z_target)
 
         x_speed = int(runtime_cfg.get("x_pos_speed", machine_cfg.get("x_pos_speed", 100)) or 100)
         y_speed = int(runtime_cfg.get("y_pos_speed", machine_cfg.get("y_pos_speed", 100)) or 100)
@@ -679,14 +681,7 @@ class MotionXNSidePlanning:
             if axis_name.startswith("y"):
                 axis_cmds[axis_name] = self._build_y_axis(machine_cfg, get_axis_safe_pos(machine_cfg, axis_name, default=0), y_speed,)
 
-        ready = abs(self._get_axis_pos(machine_cfg, plc_data, "z") - int(z_target or 0)) <= self.spray_pos_tolerance
-        for axis_name in machine_cfg.get("axis_type", []):
-            if axis_name == "z":
-                continue
-            safe_target = get_axis_safe_pos(machine_cfg, axis_name, default=0)
-            if abs(self._get_axis_pos(machine_cfg, plc_data, axis_name) - safe_target) > self.spray_pos_tolerance:
-                ready = False
-        return axis_cmds, ready
+        return axis_cmds, self._has_mode_safe_axes_arrived(ctx, z_target)
 
     def _prepare_next_stage(self, ctx, gun_group, r_angle):
         machine_cfg = ctx["machine_cfg"]
@@ -1095,14 +1090,18 @@ class MotionXNSidePlanning:
         axis_cmds, _ = self.motiontotarget.move_to_origin_safe(machine_cfg, ctx["runtime_cfg"], ctx["plc_data"])
         if axis_cmds is None:
             axis_cmds = self.motiontotarget.hold_current_position(machine_cfg, ctx["plc_data"])
-        axis_cmds["z"] = self._build_z_axis(machine_cfg, self._get_mode_z_target(ctx), self._get_safe_z_speed(ctx))
-        return axis_cmds, self._has_mode_safe_axes_arrived(ctx)
+        z_target = self._get_mode_z_target(ctx)
+        if z_target != self._get_safe_z_target(machine_cfg) and self.motiontotarget.has_position_feedback(machine_cfg, ctx["plc_data"]):
+            axis_cmds["z"] = self.motiontotarget.build_return_z_axis(machine_cfg, ctx["runtime_cfg"], ctx["plc_data"], return_target=z_target)
+        return axis_cmds, self._has_mode_safe_axes_arrived(ctx, z_target)
 
-    def _has_mode_safe_axes_arrived(self, ctx):
+    def _has_mode_safe_axes_arrived(self, ctx, z_target):
         machine_cfg = ctx["machine_cfg"]
+        axis_map = get_axis_map(machine_cfg["type"], machine_cfg["install_orietation"])
         for axis_name in machine_cfg.get("axis_type", []):
-            target = self._get_mode_z_target(ctx) if axis_name == "z" else get_axis_safe_pos(machine_cfg, axis_name, default=0)
-            if abs(self._get_axis_pos(machine_cfg, ctx["plc_data"], axis_name) - target) > self.spray_pos_tolerance:
+            target = z_target if axis_name == "z" else get_axis_safe_pos(machine_cfg, axis_name)
+            current = read_axis_position(ctx["plc_data"], axis_map[axis_name])
+            if not self.motiontotarget.is_axis_at_target(axis_name, current, target):
                 return False
         return True
 

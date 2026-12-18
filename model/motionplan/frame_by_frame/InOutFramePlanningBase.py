@@ -66,11 +66,11 @@ class InOutFramePlanningBase:
         self.beam_detector = BeamDetector(detection_cfg)
         self.z_threshold = self.beam_detector.z_threshold
         self.safety_beam = int(process_cfg.get("safety_beam", 80))
-        self.large_move_threshold = int(process_cfg.get("beam_y_large_move_threshold", 100))
+        self.large_move_threshold = int(process_cfg.get("beam_y_large_move_threshold", 300))
         self.tolerance = int(spray_cfg.get("spray_pos_tolerance", 20))
         if min(self.safety_beam, self.large_move_threshold, self.tolerance) < 0:
             raise ValueError("横梁安全距离、Y 大幅移动阈值和到位公差不能为负")
-        self.motion_to_target = motion_to_target if motion_to_target is not None else MotionToTarget()
+        self.motion_to_target = motion_to_target if motion_to_target is not None else MotionToTarget(spray_cfg=spray_cfg)
         self._states: dict[tuple[int, int], InOutPairState] = {}
         self._errors: dict[int, str] = {}
 

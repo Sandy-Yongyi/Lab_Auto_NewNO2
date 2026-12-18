@@ -64,11 +64,13 @@ XN_SIDE_PARAM_KEYS = {
     ],
 }
 
+SPRAY_FUNCTION_LABELS = {"out_up": "外顶", "in_up": "内顶", "in_down": "内底", "out_down": "外底"}
+
 XN_UPDOWN_PARAM_KEYS = {
     1: [
         "out_front_x_offset", "out_after_x_offset", "in_front_x_offset", "in_after_x_offset", "x_pos_speed", "x_recip_speed",
         "out_up_y_offset", "out_down_y_offset", "in_up_y_offset", "in_down_y_offset", "y_pos_speed",
-        "out_z_front_offset", "out_z_after_offset", "in_z_front_offset", "in_z_after_offset", "z_back_speed", "z_zeroing_speed",
+        "out_z_front_offset", "out_z_after_offset", "z_zeroing_speed",
         "search_front_z_offset", "search_after_z_offset",
     ],
     2: [

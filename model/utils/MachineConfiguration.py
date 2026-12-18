@@ -1,7 +1,7 @@
 import os
 from model.utils.TomlLoader import TomlLoader
 from model.utils.LoggerUtil import logger
-from model.utils.MachineConfigUtil import get_machine_config_path, normalize_machine_offset_values, validate_machine_params
+from model.utils.MachineConfigUtil import get_machine_config_path, normalize_machine_offset_values, resolve_spray_functions, validate_machine_params
 from model.motionplan.motionutil.MachineAxisMap import get_axis_position_limits, get_axis_speed_limit
 
 
@@ -180,6 +180,10 @@ def _save_to_toml(sn: int, values: dict, toml_path: str, english=False):
         raise RuntimeError(f"{os.path.basename(toml_path)} 中不存在 SN[{sn}] 配置")
     existing_config = cfg.get(sn_key, {})
     merged_config = {**existing_config, **values}
+    if existing_config.get("type") == "xn_updown":
+        resolve_spray_functions(merged_config.get("spray_functions"))
+    elif "spray_functions" in values:
+        raise ValueError("仅顶底云雀支持设置喷涂功能")
     if isinstance(values.get(FLAT_CONFIG_KEY), dict):
         merged_config[FLAT_CONFIG_KEY] = {**(existing_config.get(FLAT_CONFIG_KEY) or {}), **values[FLAT_CONFIG_KEY]}
     cfg[sn_key] = merged_config

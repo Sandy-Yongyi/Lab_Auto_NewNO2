@@ -54,7 +54,7 @@ class MotionUtil:
             return False
         _, upper_limit = get_axis_position_limits(machine_cfg, axis_name)
         current_position = get_axis_current_pos(plc_data, axis_index)
-        return abs(current_position - upper_limit) <= self.spray_pos_tolerance
+        return current_position >= upper_limit - self.spray_pos_tolerance
 
     def has_arrived_z(self, machine_z, chain_z):
         """检测Z轴是否到达目标"""

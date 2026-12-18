@@ -28,7 +28,7 @@ from model.motionplan.frame_by_frame.MotionFrameByFramePlanning import MotionFra
 from model.motionplan.complete_workpiece.MotionCompleteWorkpiecePlanning import MotionCompleteWorkpiecePlanning
 from model.utils.StrategyUtil import is_complete_workpiece_mode, is_continuous_bidirectional_mode, validate_strategy_name
 from model.motionplan.continuous_bidirectional.MotionContinuousBidirectionalPlanning import MotionContinuousBidirectionalPlanning
-from model.utils.MachineConfigUtil import MACHINE_OFFSET_KEYS, get_machine_config_path, normalize_machine_config_offsets, normalize_machine_offset_values
+from model.utils.MachineConfigUtil import MACHINE_OFFSET_KEYS, get_machine_config_path, normalize_machine_config_offsets, normalize_machine_offset_values, resolve_spray_functions
 
 
 class SimulatedPlcData:
@@ -127,7 +127,7 @@ class PlcCommunicationProcess(multiprocessing.Process):
         # 运行时设备参数
         self.runtime_machine_config = {}
         self.runtime_param_keys = {
-            "tracking", "y_move_min", "y_move_max",
+            "tracking", "y_move_min", "y_move_max", "spray_functions",
             "x_pos_speed", "x_recip_speed", "y_pos_speed", "y_recip_speed", "z_zeroing_speed",
             "z_spray_position", "x_status_offset", "front_status_offset", "after_status_offset",
             "outside_total_cycles", "inside_total_cycles",
@@ -1320,6 +1320,8 @@ class PlcCommunicationProcess(multiprocessing.Process):
             logger.error(f"deal control queue error: {str(e)}")
 
     def _handle_config_update(self, sn: int, config: dict):
+        if "spray_functions" in config:
+            resolve_spray_functions(config["spray_functions"])
         config = normalize_machine_offset_values(config, fill_missing=False)
         sn_key = str(sn)
         if sn_key in self.machine_config:

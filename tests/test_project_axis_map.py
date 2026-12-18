@@ -7,6 +7,19 @@ from model.utils.TomlLoader import TomlLoader
 
 
 class ProjectAxisMapTests(unittest.TestCase):
+    def test_all_z_strokes_start_at_configured_safe_position(self):
+        devices = TomlLoader.load("model/tomls/MachineConfig1.toml")
+        for cfg in devices.values():
+            if "z" not in cfg["axis_type"]:
+                continue
+            cfg["safe_pos"][0] = 240
+            self.assertEqual((240, 1740), get_axis_position_limits(cfg, "z"))
+            axes = create_axis_list()
+            index = get_axis_map(cfg["type"], cfg["install_orietation"])["z"]
+            for target, expected in ((0, 240), (1600, 1600), (1900, 1740)):
+                apply_to_axis_list({"z": AxisData(Pos=target, Speed=100)}, cfg, axes)
+                self.assertEqual(expected, axes[index].Pos)
+
     def test_all_strategies_match_plc_axis_slots(self):
         expected_starts = (0, 5, 30, 37, 39, 44, 69, 76)
         paths = sorted(Path("model/tomls").glob("MachineConfig[123].toml"))

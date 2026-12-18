@@ -120,6 +120,8 @@ class MotionXNSideFramePlanning:
 
     def auto_xn_side_move(self, machine_cfg, runtime_cfg, plc_data, frame_queue_manager):
         """返回轴命令、分阶段喷涂回位完成信号和本周期停链请求。"""
+        if not self.motion_to_target.has_position_feedback(machine_cfg, plc_data):
+            return self.motion_to_target.hold_current_position(machine_cfg, plc_data), False, True
         ctx = self._build_motion_context(machine_cfg, runtime_cfg, plc_data, frame_queue_manager)
         self._normalize_initial_stage(ctx)
         result = self._dispatch_state(ctx)
@@ -301,7 +303,6 @@ class MotionXNSideFramePlanning:
 
         if ctx.tracking and ctx.state.stage in {"start", "end"}:
             static_result = self._calculate_static_global_x(ctx.machine_cfg, ctx.runtime_cfg, ctx.frames, ctx.window)
-            self._cache_tracking_pre_target(ctx.state, ctx.machine_cfg, ctx.runtime_cfg, static_result)
             x_cmds = self._build_tracking_reciprocate_x_commands(ctx.machine_cfg, ctx.runtime_cfg, ctx.plc_data, ctx.state,
                                                                  ctx.frames, ctx.window, static_result, ctx.chain_running)
         else:
@@ -365,7 +366,6 @@ class MotionXNSideFramePlanning:
 
         axis_cmds.update(x_cmds)
         axis_cmds["z"] = self._build_z_axis(machine_cfg, runtime_cfg, plc_data, state, tracking=0)
-        axis_cmds.update(self._build_r_axis_commands(machine_cfg))
         return axis_cmds
 
     @staticmethod
@@ -393,16 +393,12 @@ class MotionXNSideFramePlanning:
         return axis_cmds, x_ready
 
     def _build_tracking_retract_commands(self, machine_cfg, runtime_cfg, plc_data, state):
+        """收枪只回 X 安全位，Y、R 保持，所有 X 到位前继续跟链。"""
         axis_cmds = self.motion_to_target.hold_current_position(machine_cfg, plc_data)
-        target = state.tracking_x_pre_target
-        x_ready = False
-        if target is not None:
-            x_speed = int(runtime_cfg.get("x_pos_speed", machine_cfg.get("x_pos_speed", 0)) or 0)
-            x_cmds, x_ready = self.motion_to_target.move_x_axes_to_target(machine_cfg, plc_data, target, x_speed)
-            axis_cmds.update(x_cmds)
-
-        axis_cmds["z"] = self._build_z_axis(machine_cfg, runtime_cfg, plc_data, state, tracking=1)
-        axis_cmds.update(self._build_r_axis_commands(machine_cfg))
+        x_speed = int(runtime_cfg.get("x_pos_speed", machine_cfg.get("x_pos_speed", 0)) or 0)
+        x_cmds, x_ready = self.motion_to_target.move_x_axes_to_target(machine_cfg, plc_data, get_axis_safe_pos(machine_cfg, "x"), x_speed)
+        axis_cmds.update(x_cmds)
+        axis_cmds["z"] = self.motion_to_target.build_return_z_axis(machine_cfg, runtime_cfg, plc_data, x_ready=x_ready)
         return axis_cmds, x_ready
 
     def _cache_tracking_pre_target(self, state, machine_cfg, runtime_cfg, static_result):
@@ -521,14 +517,6 @@ class MotionXNSideFramePlanning:
         state.interpolation_targets.clear()
         state.interpolation_speeds.clear()
         state.interpolation_base_x.clear()
-
-    def _get_z_window(self, machine_cfg, runtime_cfg):
-        z_position = int(machine_cfg.get("z_position", 0))
-        z_front_offset = int(runtime_cfg.get("out_z_front_offset", machine_cfg.get("out_z_front_offset", 0)))
-        z_after_offset = int(runtime_cfg.get("out_z_after_offset", machine_cfg.get("out_z_after_offset", 0)))
-        start_idx = max(0, int((z_position - z_front_offset) / self.z_threshold))
-        end_idx = max(0, int((z_position + z_after_offset) / self.z_threshold))
-        return start_idx, end_idx
 
     def _build_y_reciprocate_axis(self, machine_cfg, runtime_cfg, plc_data, state):
         y_speed = int(runtime_cfg.get("y_recip_speed", machine_cfg.get("y_recip_speed", 100)))
@@ -769,18 +757,13 @@ class MotionXNSideFramePlanning:
         return chain_speed if chain_speed != 0 else 0
 
     def _build_z_axis(self, machine_cfg, runtime_cfg, plc_data, state, tracking):
-        z_min_limit, z_max_limit = get_axis_position_limits(machine_cfg, "z")
+        z_safe, z_max_limit = get_axis_position_limits(machine_cfg, "z")
         z_speed_limit = get_axis_speed_limit(machine_cfg, "z")
         if tracking and state.stage in {"start", "end", "start_retract", "end_retract"}:
-            target = MotionUtil.clamp_position(z_max_limit, z_min_limit, z_max_limit)
-            speed = self._resolve_follow_z_speed(plc_data)
-        elif tracking:
-            target = MotionUtil.clamp_position(get_axis_safe_pos(machine_cfg, "z"), z_min_limit, z_max_limit)
-            speed = int(runtime_cfg.get("z_back_speed", machine_cfg.get("z_back_speed", 0)) or 0)
-        else:
-            target = MotionUtil.clamp_position(0, z_min_limit, z_max_limit)
-            speed = int(runtime_cfg.get("z_zeroing_speed", machine_cfg.get("z_zeroing_speed", 0)) or 0)
-        return MotionUtil.build_axis(target, speed, 0, z_speed_limit)
+            return MotionUtil.build_axis(z_max_limit, self._resolve_follow_z_speed(plc_data), 0, z_speed_limit)
+        speed_key = "z_back_speed" if tracking else "z_zeroing_speed"
+        speed = int(runtime_cfg.get(speed_key, machine_cfg.get(speed_key, 0)) or 0)
+        return MotionUtil.build_axis(z_safe, speed, 0, z_speed_limit)
 
     def _build_r_axis_commands(self, machine_cfg):
         axis_cmds = {}
@@ -788,7 +771,8 @@ class MotionXNSideFramePlanning:
             if not axis_name.startswith("r"):
                 continue
             r_min_limit, r_max_limit = get_axis_position_limits(machine_cfg, axis_name)
-            axis_cmds[axis_name] = MotionUtil.build_axis(MotionUtil.clamp_position(0, r_min_limit, r_max_limit), 0, 0, get_axis_speed_limit(machine_cfg, axis_name))
+            target = MotionUtil.clamp_position(get_axis_safe_pos(machine_cfg, axis_name), r_min_limit, r_max_limit)
+            axis_cmds[axis_name] = MotionUtil.build_axis(target, 0, 0, get_axis_speed_limit(machine_cfg, axis_name))
         return axis_cmds
 
     def _build_no_data_x_command(self, machine_cfg, runtime_cfg, axis_name, global_x_min, current_x_offset):
@@ -815,54 +799,6 @@ class MotionXNSideFramePlanning:
         if end_index < start_index:
             return False
         return bool(self.frame_helper.collect_x_min_values(frames, start_index, end_index, min(search_y_min, search_y_max), max(search_y_min, search_y_max)))
-
-    def _build_x_axis_commands(self, machine_cfg, runtime_cfg, chain_running, frames, z_start_idx, z_end_idx, y_min_target, y_max_target):
-        x_speed = int(runtime_cfg.get("x_pos_speed", machine_cfg.get("x_pos_speed", 300)))
-        x_position = int(machine_cfg.get("x_position", 850))
-        x_offset = int(runtime_cfg.get("out_front_x_offset", machine_cfg.get("out_front_x_offset", 100)))
-        fx_mode = int(self.spray_cfg.get("fx_mode", 0) or 0)
-        x_speed_limit = get_axis_speed_limit(machine_cfg, "x")
-        x_min_limit, x_max_limit = get_axis_position_limits(machine_cfg, "x")
-        origin_pos = machine_cfg.get("origin_pos", [])
-        x_axis_names = [axis_name for axis_name in machine_cfg.get("axis_type", []) if axis_name.startswith("x")]
-
-        results = []
-        valid_targets = []
-        for idx, axis_name in enumerate(x_axis_names):
-            origin_y = int(origin_pos[idx] or 0) if idx < len(origin_pos) else 0
-            y_start_abs = origin_y + y_min_target
-            y_end_abs = origin_y + y_max_target
-            x_min_values = self.frame_helper.collect_x_min_values(frames, z_start_idx, z_end_idx, y_start_abs, y_end_abs)
-            # logger.debug(f"x_min_values={x_min_values}")
-            has_x_min_data = len(x_min_values) > 0
-            if has_x_min_data:
-                x_target = MotionUtil.clamp_position(min(x_min_values) - x_position - x_offset, x_min_limit, x_max_limit)
-                # logger.debug(f"x_target={x_target}")
-                valid_targets.append(x_target)
-                results.append((axis_name, x_target, True))
-            else:
-                results.append((axis_name, 0, False))
-
-        fallback_target = min(valid_targets) if valid_targets else 0
-
-        # 二维模式：先保留原有逐轴搜索逻辑，再将 x1~x5 的目标统一收敛到所有有效目标中的最小值
-        if fx_mode == 1 and x_axis_names:
-            unified_target = fallback_target
-            unified_status = 1 if chain_running and bool(valid_targets) else 0
-            axis_cmds = {axis_name: MotionUtil.build_axis(unified_target, x_speed, unified_status, x_speed_limit)
-                         for axis_name in x_axis_names}
-            # logger.debug(
-            #     f"out_fx fx_mode=1, unified x target applied: target={unified_target}, "
-            #     f"status={unified_status}, valid_targets={valid_targets}"
-            # )
-            return axis_cmds
-
-        axis_cmds = {}
-        for axis_name, x_target, has_x_min_data in results:
-            final_target = x_target if has_x_min_data else fallback_target
-            status = 1 if chain_running and has_x_min_data else 0
-            axis_cmds[axis_name] = MotionUtil.build_axis(final_target, x_speed, status, x_speed_limit)
-        return axis_cmds
 
     def _get_axis_pos(self, machine_cfg, plc_data, axis_name):
         axis_map = get_axis_map(machine_cfg.get("type", ""), machine_cfg.get("install_orietation", "left"))

@@ -1,11 +1,10 @@
-import math
 import os
 from dataclasses import dataclass
 
 from model.motionplan.motionutil.MachineAxisMap import get_axis_index, get_axis_position_limits, get_axis_speed_limit
 from model.motionplan.motionutil.MotionToTarget import MotionToTarget
 from model.motionplan.motionutil.MotionUtil import MotionUtil
-from model.motionplan.frame_by_frame.FrameSearchHelper import FrameSearchHelper
+from model.motionplan.frame_by_frame.FrameSearchHelper import FrameSearchHelper, iter_z_rows
 from model.MovingFrameData import AxisData
 from model.utils.LoggerUtil import logger
 from model.utils.TomlLoader import TomlLoader
@@ -36,13 +35,9 @@ class Motion2DXYServoFramePlanning:
         self._toward_max.pop(int(sn), None)
 
     def _rows(self, frames, z_start, z_end):
-        # Do not clamp an entirely out-of-queue interval onto the nearest frame.
-        start = max(0, math.ceil(z_start / self.z_threshold))
-        end = min(len(frames) - 1, math.ceil(z_end / self.z_threshold))
-        for index in range(start, end + 1):
-            for row in getattr(frames[index], "FrameData", None) or ():
-                if self.frame_helper.row_has_data(row):
-                    yield row
+        for row in iter_z_rows(frames, z_start, z_end, self.z_threshold):
+            if self.frame_helper.row_has_data(row):
+                yield row
 
     def scan_geometry(self, machine_cfg, runtime_cfg, frame_queue_manager):
         count = int(machine_cfg.get("spray_num", 0))
@@ -61,7 +56,7 @@ class Motion2DXYServoFramePlanning:
         half = spacing / 2
         first_band_start = center - half - span
         bands = [(first_band_start + i * spacing, first_band_start + (i + 1) * spacing) for i in range(count)]
-        mask = sum(1 << i for i, (start, end) in enumerate(bands) if any(self._rows(frames, math.ceil(start), math.ceil(end))))
+        mask = sum(1 << i for i, (start, end) in enumerate(bands) if any(self._rows(frames, start, end)))
         if not valid:
             return XYServoGeometry(gun_mask=mask)
         return XYServoGeometry(min(int(row.H_Axis) for row in valid), max(int(row.H_Axis) for row in valid), min(int(row.V_Axis_Min) for row in valid), mask)

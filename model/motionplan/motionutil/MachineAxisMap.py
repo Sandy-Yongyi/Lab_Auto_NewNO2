@@ -9,20 +9,28 @@ INT16_MIN = -32768
 INT16_MAX = 32767
 
 
-def get_axis_current_pos(plc_data, idx: int) -> int:
-    """按 AxisList 下标读取 PLC 位置反馈。"""
+def read_axis_position(plc_data, idx: int) -> int | None:
+    """保留反馈缺失状态，不能把缺少位置的轴判作已到安全位。"""
     axis_list = getattr(plc_data, "AxisList", None)
     if axis_list is None or idx >= len(axis_list):
-        return 0
+        return None
 
     axis_item = axis_list[idx]
-    if hasattr(axis_item, "Pos"):
-        return int(getattr(axis_item, "Pos", 0) or 0)
-    if isinstance(axis_item, (list, tuple)) and len(axis_item) > 0:
-        return int(axis_item[0] or 0)
-    if isinstance(axis_item, dict):
-        return int(axis_item.get("Pos", 0) or 0)
-    return 0
+    if isinstance(axis_item, (list, tuple)) and axis_item:
+        position = axis_item[0]
+    elif isinstance(axis_item, dict):
+        position = axis_item.get("Pos")
+    else:
+        position = getattr(axis_item, "Pos", None)
+    try:
+        return int(position) if position is not None else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def get_axis_current_pos(plc_data, idx: int) -> int:
+    """兼容无需判断反馈有效性的旧调用。"""
+    return read_axis_position(plc_data, idx) or 0
 
 
 AXIS_LIMIT_KEY: dict[str, dict[str, int]] = {
@@ -71,6 +79,10 @@ def get_axis_speed_limit(machine_cfg: dict, axis_name: str, default: int = 300) 
 
 def get_axis_position_limits(machine_cfg: dict, axis_name: str, default_min: int = 0, default_max: int = 1000) -> tuple[int, int]:
     """获取设备指定轴的位置最小/最大限位。"""
+    if axis_name == "z":
+        # 所有设备的 Z 上限配置为从安全位起算的行程，PLC 收发均使用绝对位置。
+        start = get_axis_safe_pos(machine_cfg, axis_name)
+        return start, start + get_axis_config_value(machine_cfg, axis_name, "max_limit_pos", default_max - start)
     min_limit = get_axis_config_value(machine_cfg, axis_name, "min_limit_pos", default_min)
     max_limit = get_axis_config_value(machine_cfg, axis_name, "max_limit_pos", default_max)
     return min_limit, max_limit

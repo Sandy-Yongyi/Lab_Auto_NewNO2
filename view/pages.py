@@ -6,6 +6,8 @@ from PySide6.QtWidgets import QTabWidget, QVBoxLayout, QWidget
 
 from model.telemetry.UiState import UiState
 from model.motionplan.motionutil.DeviceEnableHelper import validate_enable_transition
+from model.utils.MachineConfigUtil import DEFAULT_SPRAY_FUNCTIONS, resolve_spray_functions
+from view.MachineConfigSchema import SPRAY_FUNCTION_LABELS
 from view.point_cloud_view import QtPointCloudView
 from view import theme
 from view.widgets import ControlButton, Panel, StatusBadge, RuntimeLogView
@@ -423,6 +425,61 @@ class DeviceControlPage(QWidget):
         self._sync()
 
 
+class SprayFunctionSelector(QWidget):
+    """先标记要替换的功能，再点选新功能，保留另一项。"""
+
+    def __init__(self):
+        super().__init__()
+        self.boxes: dict[str, QCheckBox] = {}
+        self._pending: str | None = None
+        self.setStyleSheet(f"QCheckBox::indicator:unchecked {{ border: 1px solid {theme.LINE}; border-radius: 3px; }} QCheckBox:checked {{ color: {theme.CYAN}; }}")
+        layout = QGridLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(QLabel("喷涂功能（必选两项）"), 0, 0)
+        for column, (key, label) in enumerate(SPRAY_FUNCTION_LABELS.items(), 1):
+            box = QCheckBox(label)
+            box.clicked.connect(lambda checked, name=key: self._replace(name, checked))
+            self.boxes[key] = box
+            layout.addWidget(box, 0, column)
+        self.hint = QLabel()
+        self.hint.setWordWrap(True)
+        layout.addWidget(self.hint, 1, 0, 1, len(self.boxes) + 1)
+
+    def load(self, config: dict) -> None:
+        selected = resolve_spray_functions(config.get("spray_functions", DEFAULT_SPRAY_FUNCTIONS))
+        for name, box in self.boxes.items():
+            box.setChecked(name in selected)
+        self._set_pending(None)
+        self.show()
+
+    def _set_pending(self, name: str | None) -> None:
+        self._pending = name
+        for key, box in self.boxes.items():
+            box.setStyleSheet(f"color: {theme.ORANGE}; font-weight: 700;" if key == name else "")
+        if name is None:
+            self.hint.setText("更换时，先点要替换的已选项，再点新项。修改后点击保存才生效。")
+        else:
+            self.hint.setText(f"请选择新项替换「{SPRAY_FUNCTION_LABELS[name]}」，再次点击原项可取消。")
+
+    def _replace(self, name: str, checked: bool) -> None:
+        if not checked:
+            self.boxes[name].setChecked(True)
+            self._set_pending(None if self._pending == name else name)
+        elif self._pending is None:
+            self.boxes[name].setChecked(False)
+            self.hint.setText("已选两项，请先点击要替换的已选项。")
+        else:
+            self.boxes[self._pending].setChecked(False)
+            self._set_pending(None)
+
+    def selected_functions(self) -> list[str]:
+        if self._pending is not None:
+            raise ValueError("请先完成或取消喷涂功能替换")
+        selected = [name for name, box in self.boxes.items() if box.isChecked()]
+        resolve_spray_functions(selected)
+        return selected
+
+
 class DeviceConfigurationPage(QWidget):
     """Inline editor backed by the same persistence service as the wx dialog."""
 
@@ -455,6 +512,8 @@ class DeviceConfigurationPage(QWidget):
         self.parameter_title = QLabel("设备参数")
         self.parameter_title.setStyleSheet(f"font-weight: 700; font-size: {theme.ui_px(16)}px; color: {theme.CYAN};")
         editor.addWidget(self.parameter_title)
+        self.spray_selector = SprayFunctionSelector()
+        editor.addWidget(self.spray_selector)
         self.tabs = QTabWidget()
         editor.addWidget(self.tabs, 1)
         footer = QHBoxLayout()
@@ -484,6 +543,7 @@ class DeviceConfigurationPage(QWidget):
             if widget is not None:
                 widget.deleteLater()
         self._config_loaded = False
+        self.spray_selector.hide()
         self.tabs.clear()
         self.fields = {}
         self.flat_fields = {}
@@ -517,6 +577,7 @@ class DeviceConfigurationPage(QWidget):
         from view.MachineConfigSchema import parameter_order
 
         self.tabs.clear()
+        self.spray_selector.hide()
         self.fields = {}
         self.flat_fields = {}
         self._config_loaded = False
@@ -528,6 +589,8 @@ class DeviceConfigurationPage(QWidget):
             config = load_machine_config_for_ui(sn, self.strategy_name, config_dir=getattr(self.controller, "config_dir", None))
             if not config.get("type"):
                 raise ValueError(f"SN {sn} 缺少设备类型")
+            if config["type"] == "xn_updown":
+                self.spray_selector.load(config)
         except Exception as exc:
             self.save_result.setText(f"读取配置失败：{exc}")
             return
@@ -550,6 +613,7 @@ class DeviceConfigurationPage(QWidget):
         editable = self._config_loaded and not preview and not self._stopping
         for field in (*self.fields.values(), *self.flat_fields.values()):
             field.setReadOnly(not editable)
+        self.spray_selector.setEnabled(editable)
         self.save_button.setEnabled(editable)
 
     def _add_config_tab(self, title: str, config: dict, target: dict[str, QLineEdit], order: list[tuple[str, str]]) -> None:
@@ -595,7 +659,9 @@ class DeviceConfigurationPage(QWidget):
                 raise ValueError("运行或设备状态已改变，请重新选择设备后保存")
             if self._loaded_sn is None:
                 raise ValueError("尚未选择设备")
-            values: dict[str, int | dict[str, int]] = {key: int(field.text().strip()) for key, field in self.fields.items()}
+            values: dict[str, int | list[str] | dict[str, int]] = {key: int(field.text().strip()) for key, field in self.fields.items()}
+            if not self.spray_selector.isHidden():
+                values["spray_functions"] = self.spray_selector.selected_functions()
             if self.flat_fields:
                 values["flat"] = {key: int(field.text().strip()) for key, field in self.flat_fields.items()}
             control_queue = getattr(self.controller, "control_queue", None)

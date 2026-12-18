@@ -111,6 +111,12 @@ class XYServoTests(unittest.TestCase):
         self.assertEqual(0, mask)
         self.assertTrue(all(axis.Speed == 0 and axis.Status == 0 for axis in commands.values()))
 
+    def test_window_ending_just_before_frame_zero_does_not_use_it(self):
+        self.config.update(z_position=-51, spray_num=1, spray_radius=100)
+        self.put(0)
+        geometry = self.planner.scan_geometry(self.config, {}, self.queues)
+        self.assertEqual((None, 0), (geometry.x_min, geometry.gun_mask))
+
     def test_outside_queue_does_not_reuse_edge_frame(self):
         self.put(399)
         self.config["z_position"] = 10000

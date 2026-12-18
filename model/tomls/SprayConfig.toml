@@ -12,6 +12,9 @@
 # 喷涂伺服定位公差，单位 mm
 spray_pos_tolerance = 20
 
+# R 轴工作角度、回安全位的到位公差，单位度
+r_tolerance = 1
+
 # X 轴提前定位的安全距离，按帧和完整工件模式共用，单位 mm
 x_pre_distance = 100
 

@@ -1,3 +1,4 @@
+import math
 from dataclasses import dataclass
 from model.utils.MachineConfigUtil import get_machine_offset
 
@@ -15,6 +16,18 @@ def frame_has_data(frame):
     if frame is None or not getattr(frame, "FrameData", None):
         return False
     return any(row_has_data(row) for row in frame.FrameData)
+
+
+def z_frame_bounds(start_z, end_z, step):
+    """返回实际 Z 区间内的首末帧号，首帧大于末帧表示区间内没有采样点。"""
+    return math.ceil(start_z / step), math.floor(end_z / step)
+
+
+def iter_z_rows(frames, start_z, end_z, step):
+    """只遍历实际窗口与帧队列重叠的部分。"""
+    start, end = z_frame_bounds(start_z, end_z, step)
+    for index in range(max(0, start), min(len(frames), end + 1)):
+        yield from getattr(frames[index], "FrameData", None) or ()
 
 
 def get_frame_fifo_step_mm(config, default=10):
@@ -56,28 +69,18 @@ class FrameSearchHelper:
     def get_upper_direction(self, machine_cfg):
         return "left_upper" if machine_cfg.get("install_orietation", "left") == "left" else "right_upper"
 
-    def create_window(self, start: int, center: int, end: int,
-                      frame_count: int) -> FrameWindow:
-        """建立单调且不超过帧队列长度的窗口索引。"""
-        last_index = max(0, int(frame_count or 0) - 1)
-        start = max(0, min(int(start), last_index))
-        center = max(start, min(int(center), last_index))
-        end = max(center, min(int(end), last_index))
-        return FrameWindow(start=start, center=center, end=end)
+    def create_window(self, start: int, center: int, end: int, frame_count: int) -> FrameWindow:
+        """保留真实帧号。frame_count 仅兼容原调用，越界帧由 get_frame_by_index 视为空帧。"""
+        return FrameWindow(int(start), int(center), int(end))
 
-    def build_window(self, machine_cfg, runtime_cfg, z_cur: int,
-                     frame_count: int) -> FrameWindow:
+    def build_window(self, machine_cfg, runtime_cfg, z_cur: int, frame_count: int) -> FrameWindow:
         """根据设备定位、当前 Z 位置和前后偏移建立动态窗口。"""
         z_position = int(machine_cfg.get("z_position", 0) or 0)
         front_offset = get_machine_offset(machine_cfg, "out_z_front_offset", runtime_cfg)
         after_offset = get_machine_offset(machine_cfg, "out_z_after_offset", runtime_cfg)
         center_z = z_position + int(z_cur or 0)
-        return self.create_window(
-            int((center_z - front_offset) / self.z_threshold),
-            int(center_z / self.z_threshold),
-            int((center_z + after_offset) / self.z_threshold),
-            frame_count,
-        )
+        start, end = z_frame_bounds(center_z - front_offset, center_z + after_offset, self.z_threshold)
+        return self.create_window(start, center_z // self.z_threshold, end, frame_count)
 
     def get_frame_by_index(self, frames, index):
         if index < 0 or index >= len(frames):
@@ -203,6 +206,8 @@ class FrameSearchHelper:
     def collect_x_range(self, frames, window: FrameWindow,
                         y_min: int, y_max: int):
         """在完整 Z 窗口和指定 Y 区间中收集 X 最小值及最大值。"""
+        if window.start > window.end:
+            return None, None
         y_start = min(int(y_min), int(y_max))
         y_end = max(int(y_min), int(y_max))
         values = self.collect_x_values(

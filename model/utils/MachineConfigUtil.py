@@ -9,6 +9,9 @@ MACHINE_CONFIG_FILE_BY_STRATEGY = {
     "continuous_bidirectional": "MachineConfig3.toml",
 }
 
+SPRAY_FUNCTION_ORDER = ("out_down", "in_down", "in_up", "out_up")
+DEFAULT_SPRAY_FUNCTIONS = ("out_up", "out_down")
+
 
 DEFAULT_MACHINE_OFFSET = 100
 MACHINE_OFFSET_KEYS = (
@@ -28,6 +31,16 @@ MACHINE_OFFSET_KEYS = (
     "in_z_front_offset",
     "in_z_after_offset",
 )
+
+
+def resolve_spray_functions(value) -> tuple[str, str]:
+    """校验顶底云雀的两个功能，按 Y1 在下、Y2 在上的顺序返回。"""
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        raise ValueError("顶底云雀必须选择两项喷涂功能")
+    selected = [name for name in SPRAY_FUNCTION_ORDER if name in value]
+    if len(selected) != 2:
+        raise ValueError("请从外顶、内顶、内底、外底中选择两个不同的喷涂功能")
+    return selected[0], selected[1]
 
 
 def normalize_offset_value(value, default: int = DEFAULT_MACHINE_OFFSET) -> int:

@@ -1,7 +1,8 @@
 import os
 from model.utils.TomlLoader import TomlLoader
 from model.motionplan.motionutil.MotionUtil import MotionUtil
-from model.motionplan.motionutil.MachineAxisMap import get_axis_map, MACHINE_AXIS_MAP, get_axis_position_limits, get_axis_speed_limit, get_axis_safe_pos, get_axis_current_pos
+from model.motionplan.motionutil.MachineAxisMap import MACHINE_AXIS_MAP, get_axis_map, get_axis_current_pos, get_axis_position_limits, get_axis_safe_pos
+from model.motionplan.motionutil.MachineAxisMap import get_axis_speed_limit, read_axis_position
 
 
 class MotionToTarget:
@@ -11,7 +12,13 @@ class MotionToTarget:
             spray_cfg = TomlLoader.load(config_path)
         self.spray_cfg = spray_cfg
         self.tolerance = self.spray_cfg.get("spray_pos_tolerance", 10)
+        self.r_tolerance = int(self.spray_cfg.get("r_tolerance", 1))
         self.x_pre_distance = self.spray_cfg.get("x_pre_distance", 30)
+
+    def is_axis_at_target(self, axis_name: str, current: int | None, target: int) -> bool:
+        """R 轴按角度判断到位，直线轴按毫米判断。"""
+        tolerance = self.r_tolerance if axis_name.startswith("r") else self.tolerance
+        return current is not None and abs(current - target) <= tolerance
 
     def hold_current_position(self, machine_cfg, plc_data):
         """
@@ -36,7 +43,9 @@ class MotionToTarget:
             if axis_name not in axis_map:
                 continue
             idx = axis_map[axis_name]
-            cur_pos = get_axis_current_pos(plc_data, idx)
+            cur_pos = read_axis_position(plc_data, idx)
+            if cur_pos is None:
+                cur_pos = get_axis_safe_pos(machine_cfg, axis_name)
             min_limit, max_limit = get_axis_position_limits(machine_cfg, axis_name)
             cur_pos = MotionUtil.clamp_position(cur_pos, min_limit, max_limit)
             # 目标位置 = 当前位置，速度 = 0，设备保持不动
@@ -79,9 +88,23 @@ class MotionToTarget:
         machine_type = machine_cfg.get("type", "")
         if machine_type not in MACHINE_AXIS_MAP:
             return None, False
+        if "z" in machine_cfg.get("axis_type", []) and not self.has_position_feedback(machine_cfg, plc_data):
+            return self.hold_current_position(machine_cfg, plc_data), False
         axis_cmds = self._build_device_origin_move(machine_cfg, runtime_cfg, plc_data)
         all_ready = self._check_device_axes_arrived(machine_cfg, plc_data)
         return axis_cmds, all_ready
+
+    def build_return_z_axis(self, machine_cfg, runtime_cfg, plc_data, *, x_ready=None, return_target=None):
+        """全部 X 收回前，Z 按链速朝行程上限前进。收回后才以回位速度返回配置位置。"""
+        if x_ready is None:
+            x_ready = self._check_x_axes_arrived_by_type(machine_cfg, plc_data)
+        safe_pos, upper_limit = get_axis_position_limits(machine_cfg, "z")
+        speed_limit = get_axis_speed_limit(machine_cfg, "z")
+        if not x_ready:
+            return MotionUtil.build_axis(upper_limit, self._resolve_follow_z_speed(plc_data), 0, speed_limit)
+        target = safe_pos if return_target is None else MotionUtil.clamp_position(return_target, safe_pos, upper_limit)
+        speed = runtime_cfg.get("z_zeroing_speed", machine_cfg.get("z_zeroing_speed", 150))
+        return MotionUtil.build_axis(target, speed, 0, speed_limit)
 
     def _build_device_origin_move(self, machine_cfg, runtime_cfg, plc_data):
         """
@@ -167,7 +190,7 @@ class MotionToTarget:
 
                 if axis_name == "z":
                     if not x_ready:
-                        cmd = MotionUtil.build_axis(safe_target, chain_speed, 0, axis_speed_limit)
+                        cmd = MotionUtil.build_axis(max_limit, chain_speed, 0, axis_speed_limit)
                     else:
                         cmd = MotionUtil.build_axis(safe_target, z_zeroing_speed, 0, axis_speed_limit)
                 elif axis_name.startswith("y"):
@@ -239,25 +262,27 @@ class MotionToTarget:
                     return False
         return True
 
+    @staticmethod
+    def has_position_feedback(machine_cfg, plc_data):
+        axis_map = get_axis_map(machine_cfg["type"], machine_cfg.get("install_orietation", "left"))
+        return all(read_axis_position(plc_data, index) is not None for index in axis_map.values())
+
     def _check_device_axes_arrived(self, machine_cfg, plc_data):
         """
         检查设备类型的所有轴是否均已到达配置安全位
         """
-        tol = self.tolerance
         machine_type = machine_cfg.get("type", "")
         orientation = machine_cfg.get("install_orietation", "left")
         axis_type_list = machine_cfg.get("axis_type", [])
         axis_map = get_axis_map(machine_type, orientation)
-        feedback_axes = getattr(plc_data, "AxisList", ())
-        if not axis_type_list or any(name not in axis_map or axis_map[name] >= len(feedback_axes) for name in axis_type_list):
+        if not axis_type_list or any(name not in axis_map for name in axis_type_list):
             return False
         for axis_name in axis_type_list:
-            if axis_name in axis_map:
-                cur_pos = get_axis_current_pos(plc_data, axis_map[axis_name])
-                min_limit, max_limit = get_axis_position_limits(machine_cfg, axis_name)
-                target_pos = MotionUtil.clamp_position(self._get_axis_safe_pos(machine_cfg, axis_name), min_limit, max_limit)
-                if abs(cur_pos - target_pos) > tol:
-                    return False
+            cur_pos = read_axis_position(plc_data, axis_map[axis_name])
+            min_limit, max_limit = get_axis_position_limits(machine_cfg, axis_name)
+            target_pos = MotionUtil.clamp_position(self._get_axis_safe_pos(machine_cfg, axis_name), min_limit, max_limit)
+            if not self.is_axis_at_target(axis_name, cur_pos, target_pos):
+                return False
         return True
 
     def _get_axis_safe_pos(self, machine_cfg, axis_name):

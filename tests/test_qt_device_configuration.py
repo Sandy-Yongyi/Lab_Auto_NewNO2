@@ -128,6 +128,103 @@ class DeviceConfigurationTests(unittest.TestCase):
                     self.assertEqual(value, saved[key])
                     self.assertEqual(value, update[key])
 
+    def test_top_bottom_functions_require_exactly_two_in_height_order(self):
+        from itertools import combinations
+        from model.utils.MachineConfigUtil import resolve_spray_functions
+
+        for low, high in combinations(("out_down", "in_down", "in_up", "out_up"), 2):
+            self.assertEqual((low, high), resolve_spray_functions([high, low]))
+            self.assertEqual((low, high), resolve_spray_functions([low, high]))
+        for invalid in (None, "out_up", [], ["in_up"], ["in_up", "in_up"], ["in_up", "other"], ["out_up", "out_down", "in_up"]):
+            with self.subTest(value=invalid), self.assertRaises(ValueError):
+                resolve_spray_functions(invalid)
+
+    def test_top_bottom_selector_keeps_two_options_and_supports_cancel_and_read_only(self):
+        from model.telemetry.UiState import UiState
+        from view.pages import DeviceConfigurationPage
+
+        page = DeviceConfigurationPage(SimpleNamespace(strategy_name="frame_by_frame"))
+        self.addCleanup(page.close)
+        selector = page.spray_selector
+        self.assertTrue(selector.isHidden())
+        page.device_buttons[2].click()
+        self.assertFalse(selector.isHidden())
+        self.assertEqual(["外顶", "内顶", "内底", "外底"], [box.text() for box in selector.boxes.values()])
+        self.assertNotIn("in_z_front_offset", page.fields)
+        self.assertNotIn("in_z_after_offset", page.fields)
+        self.assertNotIn("z_back_speed", page.fields)
+        selector.boxes["in_up"].click()
+        self.assertEqual(["out_up", "out_down"], selector.selected_functions())
+        selector.boxes["out_up"].click()
+        self.assertEqual(2, sum(box.isChecked() for box in selector.boxes.values()))
+        with patch("model.utils.MachineConfiguration.save_machine_config_from_ui") as save:
+            page._save_device()
+            save.assert_not_called()
+        selector.boxes["out_up"].click()
+        self.assertEqual(["out_up", "out_down"], selector.selected_functions())
+        page.apply_state(UiState(strategy_name="frame_by_frame", stopping=True))
+        self.assertFalse(selector.isEnabled())
+        page.apply_state(UiState.empty("frame_by_frame"))
+        self.assertTrue(selector.isEnabled())
+        page.controller.preview_mode = True
+        page.device_buttons[6].click()
+        self.assertFalse(selector.isEnabled())
+        page.device_buttons[1].click()
+        self.assertTrue(selector.isHidden())
+
+    def test_top_bottom_selection_saves_per_device_and_strategy_and_updates_runtime(self):
+        from control.PlcCommunicationProcess import PlcCommunicationProcess
+        from model.utils.MachineConfigUtil import MACHINE_CONFIG_FILE_BY_STRATEGY
+        from model.utils.TomlLoader import TomlLoader
+        from view.pages import DeviceConfigurationPage
+
+        with tempfile.TemporaryDirectory() as directory:
+            for name in (*MACHINE_CONFIG_FILE_BY_STRATEGY.values(), "SprayConfig.toml"):
+                (Path(directory) / name).write_bytes((Path("model/tomls") / name).read_bytes())
+            for strategy, name in MACHINE_CONFIG_FILE_BY_STRATEGY.items():
+                with self.subTest(strategy=strategy):
+                    path = str(Path(directory) / name)
+                    controller = SimpleNamespace(strategy_name=strategy, config_dir=directory, control_queue=queue.Queue())
+                    proc = PlcCommunicationProcess(None, None, controller.control_queue, strategy_name=strategy, config_dir=directory)
+                    proc.machine_config = TomlLoader.load(path)
+                    proc._initialize_device_runtime_state(return_to_safe=False)
+                    page = DeviceConfigurationPage(controller)
+                    self.addCleanup(page.close)
+                    selector = page.spray_selector
+                    for sn, old, new, expected in ((2, "out_up", "in_up", ["in_up", "out_down"]), (6, "out_down", "in_down", ["out_up", "in_down"])):
+                        page.device_buttons[sn].click()
+                        self.assertEqual(["out_up", "out_down"], selector.selected_functions())
+                        selector.boxes[old].click()
+                        selector.boxes[new].click()
+                        self.assertEqual(expected, selector.selected_functions())
+                        self.assertEqual(["out_up", "out_down"], proc.runtime_machine_config[sn]["spray_functions"])
+                        self.assertTrue(controller.control_queue.empty())
+                        page._save_device()
+                        self.assertEqual(expected, TomlLoader.load(path)[str(sn)]["spray_functions"])
+                        proc._update_enable_value()
+                        self.assertEqual(expected, proc.runtime_machine_config[sn]["spray_functions"])
+                    page.device_buttons[2].click()
+                    self.assertEqual(["in_up", "out_down"], selector.selected_functions())
+
+    def test_invalid_top_bottom_selection_cannot_overwrite_saved_or_running_config(self):
+        from control.PlcCommunicationProcess import PlcCommunicationProcess
+        from model.utils.MachineConfiguration import save_machine_config_from_ui
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "MachineConfig1.toml"
+            path.write_bytes(Path("model/tomls/MachineConfig1.toml").read_bytes())
+            original = path.read_bytes()
+            invalid = {"spray_functions": ["out_down", "out_down"], "x_pos_speed": 80}
+            proc = PlcCommunicationProcess(None, None, queue.Queue(), config_dir=directory)
+            with self.assertRaises(ValueError):
+                save_machine_config_from_ui(2, invalid, proc.control_queue, config_dir=directory)
+            self.assertEqual(original, path.read_bytes())
+            self.assertTrue(proc.control_queue.empty())
+            with self.assertRaises(ValueError):
+                proc._handle_config_update(2, invalid)
+            self.assertEqual({}, proc.machine_config)
+            self.assertEqual({}, proc.runtime_machine_config)
+
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QApplication

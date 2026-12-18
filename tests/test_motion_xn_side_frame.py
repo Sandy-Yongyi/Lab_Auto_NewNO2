@@ -43,11 +43,51 @@ class XNSideFrameTests(unittest.TestCase):
         self.assertEqual(1, frame.AxisList[self.right["x1"]].Status)
         self.assertEqual(750, frame.AxisList[self.left["x1"]].Pos)
 
-    def test_tracking_follows_chain_and_checks_z_until_all_x_retract(self):
-        self.side.spray_cfg.update(frame_x_slow_in_out_enabled=1, side_2d_cycle_axis="x", stage_detect_frame_count=8)
-        self.proc.runtime_machine_config[1].update(tracking=1, outside_total_cycles=1)
-        self.frames["left"][280:288] = [self.point] * 8
+    def test_direct_profile_searches_around_feedback_and_returns_to_configured_safe_positions(self):
+        self.proc.machine_config["1"]["safe_pos"] = [-200, 30, 70, -15]
+        self.side.spray_cfg["frame_idle_y_reciprocate_enabled"] = 0
         axes = self.proc.plc_data.AxisList
+        for name, index in self.left.items():
+            if name.startswith("x"):
+                axes[index].Pos = 70
+        # 反馈 Z=500 时实际窗口是 [330,370]，不能把安全位重复加减到搜索中心。
+        self.frames["left"][330] = self.point
+        for interpolation in (0, 1):
+            with self.subTest(interpolation=interpolation):
+                self.side.spray_cfg["frame_x_interpolation_enabled"] = interpolation
+                axes[self.left["z"]].Pos = 500
+                commands = self.proc._axis_to_moving_frame().AxisList
+                x = commands[self.left["x1"]]
+                self.assertEqual((750, 1), (x.Pos, x.Status))
+                self.assertEqual(-200, commands[self.left["z"]].Pos)
+                axes[self.left["z"]].Pos = -200
+                commands = self.proc._axis_to_moving_frame().AxisList
+                x = commands[self.left["x1"]]
+                self.assertEqual((70, 0), (x.Pos, x.Status))
+                self.assertEqual(30, commands[self.left["y8"]].Pos)
+                self.assertEqual(-15, commands[self.left["r8"]].Pos)
+
+    def test_missing_z_feedback_does_not_scan_at_zero_or_enable_powder(self):
+        self.proc.machine_config["1"]["safe_pos"][0] = 100
+        self.frames["left"][300] = self.point
+        self.proc.plc_data.AxisList[self.left["z"]] = None
+        commands = self.proc._axis_to_moving_frame().AxisList
+        self.assertFalse(any(commands[index].Speed or commands[index].Status for index in self.left.values()))
+
+    def test_window_past_queue_does_not_reuse_last_frame_as_current_z(self):
+        self.proc.machine_config["1"]["safe_pos"] = [900, 30, 70, -15]
+        self.proc.plc_data.AxisList[self.left["z"]].Pos = 2350
+        self.frames["left"][-1] = self.point
+        x = self.proc._axis_to_moving_frame().AxisList[self.left["x1"]]
+        self.assertEqual((70, 0), (x.Pos, x.Status))
+
+    def test_tracking_follows_chain_and_checks_z_until_all_x_retract(self):
+        self.proc.machine_config["1"]["safe_pos"] = [100, 30, 70, -15]
+        self.side.spray_cfg.update(frame_x_slow_in_out_enabled=1, side_2d_cycle_axis="x", stage_detect_frame_count=8)
+        self.proc.runtime_machine_config[1].update(tracking=1, outside_total_cycles=1, z_zeroing_speed=85)
+        axes = self.proc.plc_data.AxisList
+        axes[self.left["z"]].Pos = 100
+        self.frames["left"][280:288] = [self.point] * 8
 
         def set_all_x(position):
             for name, index in self.left.items():
@@ -65,31 +105,39 @@ class XNSideFrameTests(unittest.TestCase):
             for name, index in self.left.items():
                 axis = commands[index]
                 if name.startswith("x"):
-                    self.assertEqual((650, 0), (axis.Pos, axis.Status))
+                    self.assertEqual((70, 0), (axis.Pos, axis.Status))
                 elif name.startswith("y"):
                     self.assertEqual((axes[index].Pos, 0), (axis.Pos, axis.Speed))
             z = commands[self.left["z"]]
-            self.assertEqual((1500, self.proc.plc_data.ChainSpeed), (z.Pos, z.Speed))
+            self.assertEqual((1600, self.proc.plc_data.ChainSpeed), (z.Pos, z.Speed))
 
-        check_stage("preposition", False)
+        commands = check_stage("preposition", False)
+        self.assertEqual(650, commands[self.left["x1"]].Pos)
         set_all_x(650)
+        check_stage("preposition", False)
+        self.frames["left"][290:298] = [self.point] * 8
         check_stage("start", False)
         set_all_x(750)
         check_stage("start", False)
         axes[self.left["z"]].Pos = 1500
-        self.frames["left"][430:438] = [self.point] * 8
+        check_stage("start", False)
+        axes[self.left["z"]].Pos = 1600
+        self.frames["left"][440:448] = [self.point] * 8
         set_all_x(1150)
         check_stage("start", True)
         set_all_x(750)
         axes[self.left["y1"]].Pos = 120
         axes[self.left["y8"]].Pos = 150
         check_retraction("start_retract", True)
-        set_all_x(650)
+        set_all_x(70)
         axes[self.left["x8"]].Pos = 700
         self.proc.plc_data.ChainSpeed = 35
         check_retraction("start_retract", True)
-        axes[self.left["x8"]].Pos = 650
-        check_stage("middle", False)
+        axes[self.left["x8"]].Pos = 70
+        z = check_stage("middle", False)[self.left["z"]]
+        self.assertEqual((100, 85), (z.Pos, z.Speed))
+        commands = check_stage("middle", False)
+        self.assertEqual(100, commands[self.left["z"]].Pos)
         axes[self.left["z"]].Pos = 1000
         self.frames["left"][413:421] = [self.point] * 8
         set_all_x(750)
@@ -98,10 +146,19 @@ class XNSideFrameTests(unittest.TestCase):
         check_stage("end", False)
         set_all_x(750)
         check_retraction("end_retract", False)
-        axes[self.left["z"]].Pos = 1500
+        axes[self.left["z"]].Pos = 1600
         check_retraction("end_retract", True)
-        set_all_x(650)
-        check_stage("return_safe", False)
+        axes[self.left["z"]].Pos = 1650
+        check_retraction("end_retract", True)
+        set_all_x(70)
+        z = check_stage("return_safe", False)[self.left["z"]]
+        self.assertEqual((100, 85), (z.Pos, z.Speed))
+        commands = check_stage("return_safe", False)
+        for name, index in self.left.items():
+            expected = {"z": 100, "y": 30, "x": 70, "r": -15}[name[0]]
+            self.assertEqual(expected, commands[index].Pos)
+            axes[index].Pos = expected
+        check_stage("idle", False)
 
     def test_shutdown_cleaning_and_faults_reset_side_state(self):
         self.planner.build_moving_frame(self.proc)
