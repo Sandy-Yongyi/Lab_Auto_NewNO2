@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from model.MovingFrameData import ReceiveMovingFrameData
 from model.motionplan.complete_workpiece.MotionXNSidePlanning import MotionXNSidePlanning
@@ -12,6 +13,12 @@ class MotionToTargetTests(unittest.TestCase):
         self.cfg = TomlLoader.load("model/tomls/MachineConfig1.toml")
         self.spray = {"spray_pos_tolerance": 20, "r_tolerance": 2}
         self.plc = ReceiveMovingFrameData()
+
+    def _origin_commands(self, planner: MotionToTarget, cfg, runtime_cfg):
+        commands, ready = planner.move_to_origin_safe(cfg, runtime_cfg, self.plc)
+        if commands is None:
+            self.fail("未生成回安全位的轴指令")
+        return commands, ready
 
     def test_each_device_uses_degrees_for_rotation_and_mm_for_linear_axes(self):
         planner = MotionToTarget(spray_cfg=self.spray)
@@ -46,31 +53,34 @@ class MotionToTargetTests(unittest.TestCase):
                 for status, position, speed in (("moving_forward", 91, 45), ("stopped", 91, 0), ("stopped", 90, 85)):
                     self.plc.ChainStatus = status
                     last_x.Pos = position
-                    commands, ready = planner.move_to_origin_safe(cfg, {"z_zeroing_speed": 85}, self.plc)
+                    commands, ready = self._origin_commands(planner, cfg, {"z_zeroing_speed": 85})
                     self.assertFalse(ready)
                     self.assertEqual((-100, speed), (commands["z"].Pos, commands["z"].Speed))
 
     def test_rotation_keeps_y_first_and_never_treats_missing_x_as_zero(self):
         cfg = self.cfg["0"]
+        cfg["max_limit_pos"][0] = 1000
         axes = get_axis_map("in_rotate", "left")
         planner = MotionToTarget(spray_cfg=self.spray)
         self.plc.ChainStatus = "moving_forward"
         self.plc.ChainSpeed = 45
         for name, position in (("z", 200), ("x", 400), ("y", 300), ("r1", 90)):
             self.plc.AxisList[axes[name]].Pos = position
-        commands, _ = planner.move_to_origin_safe(cfg, {}, self.plc)
+        commands, _ = self._origin_commands(planner, cfg, {})
         self.assertEqual((0, 400, 90), tuple(commands[name].Pos for name in ("y", "x", "r1")))
         self.assertEqual((200, 45), (commands["z"].Pos, commands["z"].Speed))
         self.plc.AxisList[axes["y"]].Pos = 0
-        commands, _ = planner.move_to_origin_safe(cfg, {"z_zeroing_speed": 85}, self.plc)
+        commands, _ = self._origin_commands(planner, cfg, {"z_zeroing_speed": 85})
         self.assertEqual((0, 85), (commands["z"].Pos, commands["z"].Speed))
-        self.plc.AxisList[axes["x"]] = None
-        commands, ready = planner.move_to_origin_safe(cfg, {}, self.plc)
+        feedback = [None if index == axes["x"] else axis for index, axis in enumerate(self.plc.AxisList)]
+        with patch.object(self.plc, "AxisList", feedback):
+            commands, ready = self._origin_commands(planner, cfg, {})
         self.assertFalse(ready)
         self.assertEqual((200, 0), (commands["z"].Pos, commands["z"].Speed))
 
     def test_complete_side_waits_for_x_before_moving_to_mode_position(self):
         cfg = self.cfg["1"]
+        cfg["max_limit_pos"][0] = 1500
         cfg["safe_pos"][:3] = [100, 30, 70]
         side = MotionXNSidePlanning(spray_cfg=self.spray)
         axes = get_axis_map("xn_side", "left")
@@ -87,6 +97,7 @@ class MotionToTargetTests(unittest.TestCase):
 
     def test_complete_side_checks_r_at_both_mode_return_points(self):
         cfg = self.cfg["1"]
+        cfg["max_limit_pos"][0] = 2000
         cfg["safe_pos"][3] = -15
         side = MotionXNSidePlanning(spray_cfg=self.spray)
         axes = get_axis_map("xn_side", "left")
@@ -98,3 +109,11 @@ class MotionToTargetTests(unittest.TestCase):
             self.plc.AxisList[axes["r8"]].Pos = angle
             self.assertEqual(ready, side._build_safe_axes_for_z_target(ctx, 500)[1])
             self.assertEqual(ready, side._move_to_mode_safe(ctx)[1])
+
+    def test_zero_gap_does_not_allow_flat_mode_to_advance_side_z(self):
+        cfg = self.cfg["1"]
+        side = MotionXNSidePlanning(spray_cfg=self.spray)
+        ctx = dict(machine_cfg=cfg, runtime_cfg={"z_spray_position": 500}, plc_data=self.plc, spray_mode="flat")
+        commands, ready = side._move_to_mode_safe(ctx)
+        self.assertTrue(ready)
+        self.assertEqual(0, commands["z"].Pos)

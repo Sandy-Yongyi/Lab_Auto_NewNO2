@@ -416,13 +416,15 @@ class DeviceControlPage(QWidget):
     def apply_state(self, state):
         self._pc_auto_mode = state.pc_auto_mode
         self._all_safe = state.all_devices_safe
-        self._available = state.running and not state.stopping and any(d.name == "PLC" and d.online for d in state.devices)
+        self._available = state.running and not state.stopping and not state.base.finished and any(d.name == "PLC" and d.online for d in state.devices)
         self.chain_control_panel.apply_state(state, self._available)
         mask = state.device_enable_mask if self._available else 0
         if mask != self._last_mask or not self._available:
             self._last_mask = mask
             self._set_mask(mask)
         self._sync()
+        if state.base.locked:
+            self.enable_hint.setText(state.base.message)
 
 
 class SprayFunctionSelector(QWidget):
@@ -674,8 +676,9 @@ class DeviceConfigurationPage(QWidget):
             self.save_result.setStyleSheet(f"color: {theme.RED};")
 
     def apply_state(self, state: UiState) -> None:
-        if self._stopping != state.stopping:
-            self._stopping = state.stopping
+        locked = state.stopping or state.base.locked
+        if self._stopping != locked:
+            self._stopping = locked
             self._sync_edit_controls()
         if self.strategy_name != state.strategy_name:
             self.strategy_name = state.strategy_name

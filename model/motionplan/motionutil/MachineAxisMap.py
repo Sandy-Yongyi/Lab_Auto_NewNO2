@@ -93,7 +93,7 @@ def get_axis_safe_pos(machine_cfg: dict, axis_name: str, default: int = 0) -> in
     return get_axis_config_value(machine_cfg, axis_name, "safe_pos", default)
 
 
-def get_axis_map(machine_type: str, orientation: str) -> dict:
+def get_axis_map(machine_type: str, orientation: str) -> dict[str, int]:
     """获取指定设备类型和安装方向的完整轴映射字典。"""
     if machine_type not in MACHINE_AXIS_MAP:
         raise ValueError(f"未知设备类型: {machine_type}, 可用类型: {list(MACHINE_AXIS_MAP.keys())}")

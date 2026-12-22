@@ -13,10 +13,11 @@ class ProjectAxisMapTests(unittest.TestCase):
             if "z" not in cfg["axis_type"]:
                 continue
             cfg["safe_pos"][0] = 240
-            self.assertEqual((240, 1740), get_axis_position_limits(cfg, "z"))
+            cfg["max_limit_pos"][0] = 2000
+            self.assertEqual((240, 2240), get_axis_position_limits(cfg, "z"))
             axes = create_axis_list()
             index = get_axis_map(cfg["type"], cfg["install_orietation"])["z"]
-            for target, expected in ((0, 240), (1600, 1600), (1900, 1740)):
+            for target, expected in ((0, 240), (1600, 1600), (5400, 2240)):
                 apply_to_axis_list({"z": AxisData(Pos=target, Speed=100)}, cfg, axes)
                 self.assertEqual(expected, axes[index].Pos)
 
@@ -55,9 +56,9 @@ class ProjectAxisMapTests(unittest.TestCase):
             commands = {name: AxisData(Pos=-30000 if name.startswith("r") else 30000, Speed=30000, Status=3) for name in cfg["axis_type"]}
             apply_to_axis_list(commands, cfg, frame.AxisList)
 
-        expected_half = [(1500, 250), (1200, 500), (1500, 500), (-180, 150), (-180, 150)]
-        expected_half += [(1500, 250), *([(1200, 500), (1500, 500), (-180, 150)] * 8)]
-        expected_half += [(1500, 250), *([(1200, 500), (1500, 500), (-180, 150)] * 2)]
+        expected_half = [(0, 250), (1200, 500), (1500, 500), (-180, 150), (-180, 150)]
+        expected_half += [(0, 250), *([(1200, 500), (1500, 500), (-180, 150)] * 8)]
+        expected_half += [(5000, 250), *([(1200, 500), (1500, 500), (-180, 150)] * 2)]
         expected_half += [(1500, 500), (1200, 500)]
         raw = frame.to_bytes()
         self.assertEqual(498, len(raw))

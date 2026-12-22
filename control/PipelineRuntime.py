@@ -25,7 +25,7 @@ from model.utils.LidarDirectionUtil import get_active_lidar_config
 from model.runtime.ProcessHealthMonitor import ProcessHealthMonitor
 from control.PlcCommunicationProcess import PlcCommunicationProcess
 from acquisition_sdk import PointCloudFileProcess, resolve_txt_files
-from model.telemetry.UiState import DeviceState, LidarState, TaskState
+from model.telemetry.UiState import BaseState, DeviceState, LidarState, TaskState
 from model.telemetry.RuntimeStateCollector import RuntimeStateCollector
 from model.utils.LoggerUtil import logger, manage_log_files, log_directory
 from model.utils.QueueUtil import DropOldestQueue, FaultOnFullQueue, QueueLimits
@@ -90,13 +90,14 @@ class PipelineRuntime:
         self.processes: list[Any] = []
         self.process_heartbeats: dict[Any, Any] = {}
         self.save_service = None
-        self.lidar_acquisition = None
+        self.lidar_acquisition: LidarAcquisitionProcess | None = None
         self.plc_handler: PlcCommunicationProcess | None = None
         self.data_processor = None
         self.file_loader = None
         self.running = False
         self._requested_device_enable_mask = 0
         self._manual_chain_requested = False
+        self._base_requested = False
         self._enable_request_id = 0
         self._faults: deque[str] = deque(maxlen=10)
         self.filter = DataFilter()
@@ -148,6 +149,9 @@ class PipelineRuntime:
         self._ui_feedback.clear()
         self._requested_device_enable_mask = 0
         self._manual_chain_requested = False
+        self._base_requested = False
+        # 新进程只处理本次启动后的确认和使能请求。停机期间保存的参数已从 TOML 重读。
+        self.control_queue = cast(FaultOnFullQueue, self.queue_limits.create("control", nonblocking=True))
         self.ui_status_queue = self.queue_limits.create("ui_status")
         self._faults.clear()
         if self.control_type != 3:
@@ -193,7 +197,7 @@ class PipelineRuntime:
             self.save_service.start()
             self._register(self.save_service.worker, self.save_service.heartbeat)
             heartbeat = self._heartbeat()
-            self.lidar_acquisition = LidarAcquisitionProcess(
+            lidar = LidarAcquisitionProcess(
                 pulse_queue=pulse_queue, raw_data_queue=raw_data_queue, viz_queue=viz_queue,
                 lidar_config=get_active_lidar_config(self.sys_config), config_dir=self.toml_path,
                 strategy_name=self.strategy_name, heartbeat=heartbeat,
@@ -202,12 +206,13 @@ class PipelineRuntime:
                 save_ack_queue=self.save_service.ack_queue, save_status_queue=self.save_service.status_queue,
                 stop_event=self.save_service.stop_event,
             )
-            self.lidar_acquisition.daemon = True
-            self.lidar_acquisition.ui_status = UiStatusPublisher(self.ui_status_queue, "lidar")
-            self.lidar_acquisition.stdout = SubprocessRedirect(self.log_queue)
-            self.lidar_acquisition.stderr = SubprocessRedirect(self.log_queue, is_stderr=True)
-            self.lidar_acquisition.start()
-            self._register(self.lidar_acquisition, heartbeat)
+            self.lidar_acquisition = lidar
+            lidar.daemon = True
+            lidar.ui_status = UiStatusPublisher(self.ui_status_queue, "lidar")
+            lidar.stdout = SubprocessRedirect(self.log_queue)
+            lidar.stderr = SubprocessRedirect(self.log_queue, is_stderr=True)
+            lidar.start()
+            self._register(lidar, heartbeat)
         if is_complete_workpiece_mode(self.strategy_name):
             from control.DataProcessingProcess import DataProcessingProcess
             machine_data_queue = self.queue_limits.create("processed_workpieces", overflow=realtime_overflow)
@@ -247,10 +252,10 @@ class PipelineRuntime:
             self.save_service.stop_event.set()
         errors = []
         plc = self.plc_handler
-        if self._manual_chain_requested and plc is not None and plc.is_alive():
+        if (self._manual_chain_requested or self._base_requested) and plc is not None and plc.is_alive():
             plc.manual_chain_shutdown.set()
             if not plc.manual_chain_stop_sent.wait(timeout=3):
-                errors.append("软件停止前未能确认链条停止命令已发送")
+                errors.append("软件停止前未能确认底座和链条停止命令已发送" if self._base_requested else "软件停止前未能确认链条停止命令已发送")
         errors.extend(stop_pipeline(
             list(self.processes), self.lidar_acquisition, self.save_service,
             int(self.read_data_config.get("point_cloud_acquisition_stop_timeout_s", 15)),
@@ -322,13 +327,15 @@ class PipelineRuntime:
         if self.control_type == 1:
             lidar_online, lidar_detail = False, "TXT 联调 · 不启用激光"
         plc_feedback = self._ui_feedback.get("plc", {})
+        base = plc_feedback.get("base", BaseState())
+        snapshot["base"] = base if plc_online else replace(base, positions=(), ready_error="等待 PLC 连接")
         snapshot["chain_speed_mm_s"] = float(plc_feedback["chain_speed_mm_s"]) if plc_online and "chain_speed_mm_s" in plc_feedback else None
         snapshot["manual_chain_control"] = plc_feedback.get("manual_chain_control", 0) if plc_online else 0
         snapshot["manual_chain_set_speed"] = plc_feedback.get("manual_chain_set_speed", 25) if plc_online else 25
         snapshot["manual_chain_sent_speed"] = plc_feedback.get("manual_chain_sent_speed") if plc_online else None
         snapshot["chain_stopped"] = plc_feedback.get("chain_stopped") if plc_online else None
         snapshot["plc_connection_generation"] = plc_feedback.get("plc_generation") if plc_online else None
-        if not plc_online:
+        if not plc_online or base.finished:
             self._requested_device_enable_mask = 0
         snapshot["device_enable_mask"] = self._requested_device_enable_mask
         feedback_task = plc_feedback.get("task")
@@ -367,6 +374,9 @@ class PipelineRuntime:
 
     def _device_alarms(self, plc_online, plc_feedback, all_devices_safe, servo_ready) -> tuple[str, ...]:
         alarms = tuple(self._faults)
+        base = plc_feedback.get("base", BaseState())
+        if base.stage == "failed":
+            alarms = (base.message, *alarms)
         replay_fault = plc_feedback.get("txt_replay_fault")
         if replay_fault:
             alarms = (replay_fault,) + alarms
@@ -400,7 +410,7 @@ class PipelineRuntime:
         self.read_data_config["lidar_scan_speed"] = speed
         self.chain_speed = speed
 
-    def send_control(self, command: dict[str, str | int]) -> None:
+    def send_control(self, command: dict[str, Any]) -> None:
         if self.control_type == 3:
             raise RuntimeError("文件查看模式不能发送设备命令")
         is_enable_request = "device_enable_mask" in command
@@ -412,6 +422,8 @@ class PipelineRuntime:
             raise RuntimeError("PLC 命令队列已满，请等待 PLC 处理后重试") from None
         if command.get("manual_chain_action") == "open":
             self._manual_chain_requested = True
+        if "base_targets" in command:
+            self._base_requested = True
         if is_enable_request:
             self._enable_request_id += 1
             mask = int(command["device_enable_mask"]) & DEVICE_ENABLE_MASK

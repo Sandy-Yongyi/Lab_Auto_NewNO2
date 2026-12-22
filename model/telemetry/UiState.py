@@ -62,6 +62,24 @@ class TaskState:
 
 
 @dataclass(frozen=True, slots=True)
+class BaseState:
+    request_id: int = 0
+    positions: tuple[tuple[int | None, int | None], ...] = ()
+    stage: str = "idle"
+    message: str = ""
+    targets: tuple[int, ...] = ()
+    ready_error: str = ""
+
+    @property
+    def locked(self) -> bool:
+        return self.stage == "moving" or self.finished
+
+    @property
+    def finished(self) -> bool:
+        return self.stage in ("failed", "completed")
+
+
+@dataclass(frozen=True, slots=True)
 class UiState:
     strategy_name: str
     running: bool = False
@@ -85,6 +103,7 @@ class UiState:
     manual_chain_sent_speed: int | None = None
     chain_stopped: bool | None = None
     plc_connection_generation: int | None = None
+    base: BaseState = BaseState()
 
     @classmethod
     def empty(cls, strategy_name: str) -> "UiState":

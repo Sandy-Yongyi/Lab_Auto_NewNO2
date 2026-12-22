@@ -1,5 +1,6 @@
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from control.PlcCommunicationProcess import PlcCommunicationProcess
 from model.MovingFrameData import ReceiveMovingFrameData
@@ -13,12 +14,14 @@ class XNUpdownFrameTests(unittest.TestCase):
         self.proc = PlcCommunicationProcess(None, None, None)
         self.proc.machine_config = TomlLoader.load(self.proc.machine_config_path)
         self.cfg = self.proc.machine_config["2"]
-        self.cfg.update(safe_pos=[120, 40, 60, 15], x_position=1000, spray_functions=["out_up", "out_down"])
+        self.proc.machine_config["6"]["z_position"] = 2000
+        self.cfg["max_limit_pos"][0] = 1500
+        self.cfg.update(safe_pos=[120, 40, 60, 15], x_position=1000, z_position=2000, spray_functions=["out_up", "out_down"])
         self.proc._initialize_device_runtime_state(return_to_safe=False)
         self.proc.device_enable_mask = 1 | (1 << 3)
         self.proc.plc_data = ReceiveMovingFrameData(Status=3, ChainSpeed=50)
         self.proc.plc_data.ChainStatus = "moving_forward"
-        self.frames = {"left": [None] * 500, "right": [None] * 500}
+        self.frames: dict[str, list[SimpleNamespace | None]] = {"left": [None] * 500, "right": [None] * 500}
         self.proc.frame_queue_manager = SimpleNamespace(frame_stack=self.frames)
         self.planner = MotionFrameByFramePlanning()
         self.left = get_axis_map("xn_updown", "left")
@@ -147,12 +150,40 @@ class XNUpdownFrameTests(unittest.TestCase):
                 axes = self.move()
                 self.assertEqual((height, height), (axes["y1"].Pos, axes["y2"].Pos))
 
+    def assert_pair_x_command(self, target, status):
+        axes = self.move()
+        for name in ("x1", "x2"):
+            self.assertEqual((target, status), (axes[name].Pos, axes[name].Status), name)
+
+    def test_inner_and_outer_top_wait_for_y_then_reciprocate(self):
+        self.proc._handle_config_update(2, {"spray_functions": ["in_up", "out_up"]})
+        self.cloud()
+        self.assert_pair_x_command(60, 0)
+        self.feedback(y1=920, y2=920)
+        self.assert_pair_x_command(450, 0)
+        self.feedback(x1=450, x2=450)
+        self.assert_pair_x_command(750, 1)
+        self.feedback(x1=750, x2=750)
+        self.assert_pair_x_command(450, 1)
+
+    def test_outer_and_inner_bottom_position_together_then_reciprocate(self):
+        self.proc._handle_config_update(2, {"spray_functions": ["out_down", "in_down"]})
+        self.cloud()
+        self.assert_pair_x_command(450, 0)
+        self.feedback(y1=190, y2=190, x1=450, x2=450)
+        self.assert_pair_x_command(750, 1)
+        self.feedback(x1=750, x2=750)
+        self.assert_pair_x_command(450, 1)
+
     def test_adjusted_inner_target_is_checked_against_beam_and_local_points_again(self):
         self.proc._handle_config_update(2, {"spray_functions": ["in_up", "in_down"]})
         self.feedback(r1=180, r2=0, x1=450, x2=450, y1=590, y2=590)
         self.cloud((1900, 1910, 2510, 2520))
         # 内底2090，内顶2330，修正后的内顶2390；2480只会挡住修正后的高度。
-        self.frames["left"][210].FrameData.append(SimpleNamespace(H_Axis=2480, V_Axis_Min=0, V_Axis_Max=0))
+        frame = self.frames["left"][210]
+        if frame is None:
+            self.fail("第 210 帧缺少测试点云")
+        frame.FrameData.append(SimpleNamespace(H_Axis=2480, V_Axis_Min=0, V_Axis_Max=0))
         axes = self.move()
         self.assertEqual((590, 590), (axes["y1"].Pos, axes["y2"].Pos))
         self.assertEqual((750, 1, 450, 0), (axes["x1"].Pos, axes["x1"].Status, axes["x2"].Pos, axes["x2"].Status))
@@ -269,11 +300,12 @@ class XNUpdownFrameTests(unittest.TestCase):
         self.cloud()
         self.cfg["safe_pos"][2] = 0
         self.feedback(x1=0, y1=200, y2=910)
-        self.proc.plc_data.AxisList[self.left["x2"]] = None
-        axes = self.move()
-        self.assertFalse(any(axis.Speed or axis.Status for axis in axes.values()))
-        self.proc.device_enable_mask = 1
-        axes = self.move()
+        feedback = [None if index == self.left["x2"] else axis for index, axis in enumerate(self.proc.plc_data.AxisList)]
+        with patch.object(self.proc.plc_data, "AxisList", feedback):
+            axes = self.move()
+            self.assertFalse(any(axis.Speed or axis.Status for axis in axes.values()))
+            self.proc.device_enable_mask = 1
+            axes = self.move()
         self.assertEqual((200, 910, 0, 180), tuple(axes[k].Pos for k in ("y1", "y2", "r1", "r2")))
         self.assertFalse(self.proc.device_origin_complete[2])
 

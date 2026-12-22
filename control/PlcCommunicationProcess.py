@@ -15,6 +15,8 @@ from model.utils.TomlLoader import TomlLoader
 from acquisition_sdk import FrameQueueManager
 from model.telemetry.UiState import TaskState
 from model.utils.UiTelemetry import UiStatusPublisher
+from model.motionplan.BasePositionConfig import constrain_spray_strokes
+from model.motionplan.MotionBasePlanning import MotionBasePlanning
 from model.utils.UiTaskFeedback import build_task_summary
 from model.utils.ProcessHeartbeat import ProcessHeartbeat
 from model.utils.LoggerUtil import check_and_rotate_log, logger
@@ -68,6 +70,7 @@ class PlcCommunicationProcess(multiprocessing.Process):
         self._heartbeat = ProcessHeartbeat(heartbeat, heartbeat_interval_s)
         self.ui_status = UiStatusPublisher(None, "plc")
         self.lidar_status_queue: DropOldestQueue | None = None
+        self.base_planner = MotionBasePlanning()
 
         self.config_dir = config_dir or os.path.join(os.getcwd(), "model", "tomls")
         self.plc_config_path = os.path.join(self.config_dir, "PlcConfig.toml")
@@ -246,6 +249,7 @@ class PlcCommunicationProcess(multiprocessing.Process):
         if not math.isfinite(self.pulse_to_mm) or self.pulse_to_mm <= 0:
             raise ValueError(self._text("pulse_to_mm必须为正数", "pulse_to_mm must be a positive finite number."))
         self.machine_config = normalize_machine_config_offsets(TomlLoader.load(self.machine_config_path))
+        constrain_spray_strokes(self.machine_config)
         if is_continuous_bidirectional_mode(self.strategy_name):
             self.runtime_spray_config = TomlLoader.load(self.spray_config_path)
             self.continuous_scan = ContinuousLidarScan(self.read_data_config, self.runtime_spray_config)
@@ -546,6 +550,7 @@ class PlcCommunicationProcess(multiprocessing.Process):
 
     def _publish_ui_status(self, connected: bool, force: bool = False):
         if not connected:
+            self.base_planner.abort("PLC 通讯中断")
             self.device_enable_mask = 0
             self.manual_chain_control = 0
             self._manual_chain_direction_bit = 4
@@ -563,7 +568,12 @@ class PlcCommunicationProcess(multiprocessing.Process):
         except Exception:
             # Optional display feedback must not interrupt the control cycle.
             task = TaskState(stage="分枪计划暂不可用")
+        base = getattr(self, "base_planner", None)
+        base_fields = {}
+        if base is not None:
+            base_fields["base"] = base.snapshot(self) if connected and hasattr(data, "AxisList") else base.state
         publisher.publish(
+            **base_fields,
             force=force, connected=connected and not self.simulation_mode,
             simulated=self.simulation_mode,
             task=task,
@@ -1264,7 +1274,13 @@ class PlcCommunicationProcess(multiprocessing.Process):
                     logger.warning("control_queue msg is not dict, skipped")
                     continue
 
+                if "base_targets" in msg:
+                    self.base_planner.request(msg)
+                    continue
+
                 if "manual_chain_action" in msg:
+                    if self.base_planner.state.locked and msg["manual_chain_action"] not in ("stop", "close"):
+                        continue
                     self._apply_manual_chain_command(msg)
                     continue
 
@@ -1294,6 +1310,9 @@ class PlcCommunicationProcess(multiprocessing.Process):
 
                 # machine config
                 if "machine" in msg:
+                    if self.base_planner.state.locked:
+                        self.base_planner.abort("运动期间设备配置发生变化")
+                        continue
                     machine_msg = msg.get("machine")
                     if not isinstance(machine_msg, dict):
                         logger.warning("machine msg is not dict, skipped")
@@ -1354,15 +1373,21 @@ class PlcCommunicationProcess(multiprocessing.Process):
         logger.info(f"Spray runtime config updated: {self.runtime_spray_config}")
 
     def _axis_to_moving_frame(self) -> SendMovingFrameData:
-        if is_continuous_bidirectional_mode(self.strategy_name):
-            planner = self.continuous_bidirectional_planner
-        elif is_complete_workpiece_mode(self.strategy_name):
-            planner = self.complete_workpiece_planner
+        frame = self.base_planner.build_moving_frame(self)
+        if frame is None:
+            if is_continuous_bidirectional_mode(self.strategy_name):
+                planner = self.continuous_bidirectional_planner
+            elif is_complete_workpiece_mode(self.strategy_name):
+                planner = self.complete_workpiece_planner
+            else:
+                planner = self.frame_by_frame_motion_planner
+            frame = planner.build_moving_frame(self)
+            frame.ChainControl = getattr(self, "manual_chain_control", 0)
+            frame.ChainSpeed = getattr(self, "manual_chain_speed", 0)
         else:
-            planner = self.frame_by_frame_motion_planner
-        frame = planner.build_moving_frame(self)
-        frame.ChainControl = getattr(self, "manual_chain_control", 0)
-        frame.ChainSpeed = getattr(self, "manual_chain_speed", 0)
+            frame.ChainControl = self.manual_chain_control & ~2
+            if self.base_planner.state.finished:
+                self.device_enable_mask = 0
         for lidar, count in zip(frame.LidarList, self.lidar_occlusion_counts, strict=True):
             lidar.OcclPointCount = min(count, 32767)  # PLC 字段为有符号 Int16。
         return frame

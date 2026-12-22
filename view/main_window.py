@@ -8,6 +8,8 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QListWidget, QListWid
 
 from model.runtime.app_bootstrap import application_directory
 from model.telemetry.UiState import UiState
+from view.QtUiBridge import QtUiBridge
+from view.base_control_page import BaseControlPage
 from view.pages import DeviceConfigurationPage, RealtimeControlPage, DeviceControlPage
 from view.lidar_status_page import LidarStatusPage
 from view.theme import CYAN, DANGER_BACKGROUND, DANGER_LINE, MUTED, build_industrial_stylesheet, ui_px
@@ -16,10 +18,10 @@ from view.auth import authorize
 
 class IndustrialMainWindow(QMainWindow):
     TITLE = "JOIHEY · 智能喷涂控制中心"
-    ROUTES = ("realtime", "device_control", "configuration", "lidar_status")
-    ROUTE_LABELS = ("实时控制", "设备控制", "设备配置", "激光状态")
+    ROUTES = ("realtime", "device_control", "configuration", "lidar_status", "base_control")
+    ROUTE_LABELS = ("实时控制", "设备控制", "设备配置", "激光状态", "底座控制")
 
-    def __init__(self, controller, bridge=None, parent=None, *, release_date=None):
+    def __init__(self, controller, bridge: QtUiBridge | None = None, parent=None, *, release_date=None):
         super().__init__(parent)
         self.controller = controller
         self.bridge = bridge
@@ -89,7 +91,11 @@ class IndustrialMainWindow(QMainWindow):
         self.device_control_page = DeviceControlPage(self.controller)
         self.configuration_page = DeviceConfigurationPage(self.controller)
         self.lidar_status_page = LidarStatusPage()
-        for page in (self.realtime_page, self.device_control_page, self.configuration_page, self.lidar_status_page):
+        self.base_control_page = BaseControlPage(self.controller)
+        if self.bridge is not None and hasattr(self.bridge, "track_base_visibility"):
+            self.bridge.track_base_visibility(self.base_control_page)
+        self.base_control_page.stop_button.clicked.connect(self.realtime_page.stop_button.click)
+        for page in (self.realtime_page, self.device_control_page, self.configuration_page, self.lidar_status_page, self.base_control_page):
             self.workspace.addWidget(page)
         content.addWidget(self.workspace, 1)
         layout.addLayout(content, 1)
@@ -106,6 +112,8 @@ class IndustrialMainWindow(QMainWindow):
         self._last_state = state
         self._set_alarm_text("\n".join(dict.fromkeys(state.alarms)))
         header = (("● 系统停止中", "#ffb351") if state.stopping else (f"● {state.chain_status}", "#2bd49d") if state.running else ("● 系统待机", MUTED))
+        if state.running and state.base.stage in ("moving", "completed"):
+            header = (state.base.message, "#2bd49d" if state.base.stage == "completed" else CYAN)
         if header != self._last_header:
             self.system_status.setText(header[0])
             self.system_status.setStyleSheet(f"color: {header[1]};")
@@ -114,6 +122,7 @@ class IndustrialMainWindow(QMainWindow):
         self.device_control_page.apply_state(state)
         self.configuration_page.apply_state(state)
         self.lidar_status_page.apply_state(state)
+        self.base_control_page.apply_state(state)
         if self._close_pending and not state.running and not state.stopping:
             QTimer.singleShot(0, self.close)
 

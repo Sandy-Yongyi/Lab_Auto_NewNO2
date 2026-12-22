@@ -2,6 +2,7 @@ import tomllib
 import re
 import logging
 import tomlkit
+from os import PathLike
 from typing import Dict, Any
 
 
@@ -9,7 +10,7 @@ class TomlLoader:
     """TOML文件加载器，自动处理编码和格式问题"""
 
     @staticmethod
-    def load(path: str, *, debug: bool = False) -> Dict[str, Any]:
+    def load(path: str | PathLike[str], *, debug: bool = False) -> Dict[str, Any]:
         """
         加载 TOML 文件并自动解决常见问题
         :param path: 文件路径
@@ -41,7 +42,7 @@ class TomlLoader:
                 raise
 
     @staticmethod
-    def save(data: Dict[str, Any], path: str) -> None:
+    def save(data: Dict[str, Any], path: str | PathLike[str]) -> None:
         """
         将数据保存为TOML文件，保留原有格式和注释
         :param data: 要更新的数据字典（只包含需要修改的字段）

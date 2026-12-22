@@ -1,6 +1,6 @@
 """Thread-safe Qt polling bridge for an existing control controller."""
 
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QTimer, Signal
 
 from model.telemetry.UiState import UiState
 
@@ -14,9 +14,26 @@ class QtUiBridge(QObject):
         self.controller = controller
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.poll_once)
+        self._base_visible = False
+        self._interval_ms = 1000
 
     def start(self, interval_ms: int = 1000) -> None:
-        self._timer.start(interval_ms)
+        self._interval_ms = interval_ms
+        self._timer.start(self._poll_interval())
+
+    def _poll_interval(self) -> int:
+        return min(self._interval_ms, 200) if self._base_visible else self._interval_ms
+
+    def track_base_visibility(self, page) -> None:
+        page.installEventFilter(self)
+
+    def eventFilter(self, watched, event) -> bool:
+        """仅在底座页可见时跟随 PLC 遥测的 200 ms 周期，切页不启动定时器。"""
+        if event.type() in (QEvent.Type.Show, QEvent.Type.Hide):
+            self._base_visible = event.type() == QEvent.Type.Show
+            if self._timer.isActive():
+                self._timer.setInterval(self._poll_interval())
+        return super().eventFilter(watched, event)
 
     def stop(self) -> None:
         self._timer.stop()

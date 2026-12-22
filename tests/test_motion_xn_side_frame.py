@@ -1,5 +1,6 @@
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from control.PlcCommunicationProcess import PlcCommunicationProcess
 from model.MovingFrameData import ReceiveMovingFrameData
@@ -13,11 +14,14 @@ class XNSideFrameTests(unittest.TestCase):
     def setUp(self):
         self.proc = PlcCommunicationProcess(None, None, None)
         self.proc.machine_config = normalize_machine_config_offsets(TomlLoader.load(self.proc.machine_config_path))
+        for sn in ("1", "5"):
+            self.proc.machine_config[sn]["z_position"] = 3000  # 本组测试的工件窗口以第 300 帧为中心。
+            self.proc.machine_config[sn]["max_limit_pos"][0] = 1500
         self.proc._initialize_device_runtime_state(return_to_safe=False)
         self.proc.device_enable_mask = 1 | (1 << 2) | (1 << 6)
         self.proc.plc_data = ReceiveMovingFrameData(Status=3, ChainSpeed=50)
         self.proc.plc_data.ChainStatus = "moving_forward"
-        self.frames = {"left": [None] * 500, "right": [None] * 500}
+        self.frames: dict[str, list[SimpleNamespace | None]] = {"left": [None] * 500, "right": [None] * 500}
         self.proc.frame_queue_manager = SimpleNamespace(frame_stack=self.frames)
         self.planner = MotionFrameByFramePlanning()
         self.proc.frame_by_frame_motion_planner = self.planner
@@ -70,8 +74,9 @@ class XNSideFrameTests(unittest.TestCase):
     def test_missing_z_feedback_does_not_scan_at_zero_or_enable_powder(self):
         self.proc.machine_config["1"]["safe_pos"][0] = 100
         self.frames["left"][300] = self.point
-        self.proc.plc_data.AxisList[self.left["z"]] = None
-        commands = self.proc._axis_to_moving_frame().AxisList
+        feedback = [None if index == self.left["z"] else axis for index, axis in enumerate(self.proc.plc_data.AxisList)]
+        with patch.object(self.proc.plc_data, "AxisList", feedback):
+            commands = self.proc._axis_to_moving_frame().AxisList
         self.assertFalse(any(commands[index].Speed or commands[index].Status for index in self.left.values()))
 
     def test_window_past_queue_does_not_reuse_last_frame_as_current_z(self):

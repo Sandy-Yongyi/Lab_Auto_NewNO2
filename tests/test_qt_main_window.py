@@ -120,10 +120,12 @@ class IndustrialMainWindowTests(unittest.TestCase):
         state = UiState(strategy_name='frame_by_frame', chain_position=987)
         with patch.object(window.realtime_page, 'apply_state') as realtime, \
                 patch.object(window.device_control_page, 'apply_state') as devices, \
+                patch.object(window.base_control_page, 'apply_state') as bases, \
                 patch.object(window.configuration_page, 'apply_state') as config:
             window.apply_state(state)
             realtime.assert_called_once_with(state)
             devices.assert_called_once_with(state)
+            bases.assert_called_once_with(state)
             config.assert_called_once_with(state)
             window.navigation.setCurrentRow(2)
             config.assert_called_once_with(state)
@@ -151,7 +153,23 @@ class IndustrialMainWindowTests(unittest.TestCase):
         from view.main_window import IndustrialMainWindow
 
         window = IndustrialMainWindow(controller=FakeController())
-        self.assertEqual(window.route_names(), ("realtime", "device_control", "configuration", "lidar_status"),)
+        self.assertEqual(window.route_names(), ("realtime", "device_control", "configuration", "lidar_status", "base_control"))
+        window.navigation.setCurrentRow(4)
+        self.assertIs(window.workspace.currentWidget(), window.base_control_page)
+
+    def test_base_move_has_direct_safe_stop_and_locks_parameter_save(self):
+        from model.telemetry.UiState import BaseState, UiState
+        from view.main_window import IndustrialMainWindow
+
+        controller = FakeController()
+        window = IndustrialMainWindow(controller)
+        window.navigation.setCurrentRow(4)
+        window.apply_state(UiState("frame_by_frame", running=True, base=BaseState(stage="moving", message="等待左右到位")))
+        self.assertEqual("等待左右到位", window.system_status.text())
+        self.assertFalse(window.configuration_page.save_button.isEnabled())
+        self.assertFalse(window.base_control_page.stop_button.isHidden())
+        window.base_control_page.stop_button.click()
+        self.assertEqual(1, controller.stop_calls)
 
     def test_lidar_status_page_displays_counts_and_waiting_feedback(self):
         from PySide6.QtWidgets import QLabel
@@ -194,8 +212,8 @@ class IndustrialMainWindowTests(unittest.TestCase):
         self.assertIn("1.50 m/min", window.realtime_page.scan_speed.text())
         self.assertIn("12345", window.realtime_page.chain_position.text())
         self.assertIn("xn_side", window.realtime_page.task_stage.text())
-        self.assertEqual(4, window.workspace.count())
-        self.assertEqual(["实时控制", "设备控制", "设备配置", "激光状态"], [window.navigation.item(i).text() for i in range(window.navigation.count())])
+        self.assertEqual(5, window.workspace.count())
+        self.assertEqual(["实时控制", "设备控制", "设备配置", "激光状态", "底座控制"], [window.navigation.item(i).text() for i in range(window.navigation.count())])
         for name in ("acquisition_page", "tasks_page", "logs_page"):
             self.assertFalse(hasattr(window, name))
         window.navigation.setCurrentRow(2)

@@ -5,11 +5,12 @@ deterministic state machine that a UI needs: start/stop commands, periodic
 status collection, and a snapshot consumable by either wx or PySide6.
 """
 from __future__ import annotations
+import time
 from queue import Empty
 from typing import Any, Protocol
 from collections.abc import Callable
 from model.utils.QueueUtil import QueueLimits
-from model.telemetry.UiState import LogEvent, UiState, TaskState
+from model.telemetry.UiState import BaseState, LogEvent, UiState, TaskState
 from model.runtime.ShutdownCoordinator import ShutdownCoordinator
 from model.motionplan.motionutil.DeviceEnableHelper import DEVICE_ENABLE_MASK, validate_enable_transition
 
@@ -31,7 +32,7 @@ class ControlCenter:
         strategy_name: str,
         chain_speed: int = 25,
         save_chain_speed: Callable[[int], None] | None = None,
-        send_control: Callable[[dict[str, str | int]], None] | None = None,
+        send_control: Callable[[dict[str, Any]], None] | None = None,
         async_stop: bool = False,
     ):
         self._runtime = runtime
@@ -41,6 +42,7 @@ class ControlCenter:
         limits = getattr(runtime, "queue_limits", None) or QueueLimits({})
         self._stop_results = limits.create("stop_results", local=True)
         self._startup_failed = False
+        self._base_request_id = 0
         self._local_alarms: tuple[str, ...] = ()
         self._shutdown = ShutdownCoordinator(self._runtime.stop_pipeline, self._stop_results.put) if async_stop else None
         self._state = UiState.empty(strategy_name)
@@ -87,7 +89,7 @@ class ControlCenter:
             return False
         self._startup_failed = False
         self._local_alarms = ()
-        self._state = self._replace_state(running=True, chain_status="启动中", alarms=())
+        self._state = self._replace_state(running=True, chain_status="启动中", alarms=(), base=BaseState(), plc_connection_generation=None)
         try:
             self._runtime.start_pipeline()
         except Exception as exc:
@@ -122,7 +124,7 @@ class ControlCenter:
         status = "停止失败" if live_workers else ("启动失败" if self._startup_failed else ("停止完成" if not errors else "停止完成（有告警）"))
         self._state = self._replace_state(stopping=live_workers, chain_status=status, alarms=tuple(dict.fromkeys(self._state.alarms + self._local_alarms)))
         if not live_workers:
-            self._state = self._replace_state(points=None, boxes=None, task=TaskState(), lidars=getattr(self._runtime, "configured_lidars", ()))
+            self._state = self._replace_state(points=None, boxes=None, task=TaskState(), lidars=getattr(self._runtime, "configured_lidars", ()), base=BaseState())
         for error in errors:
             self._state = self._state.with_log(LogEvent(level="ERROR", message=str(error), source="shutdown"))
 
@@ -139,7 +141,7 @@ class ControlCenter:
         data = self._runtime.poll() or {}
         allowed = {"chain_position", "chain_status", "chain_speed", "chain_speed_mm_s", "device_enable_mask", "pc_auto_mode", "all_devices_safe",
                    "points", "boxes", "devices", "task", "alarms", "lidars", "manual_chain_control", "chain_stopped", "plc_connection_generation",
-                   "manual_chain_set_speed", "manual_chain_sent_speed"}
+                   "manual_chain_set_speed", "manual_chain_sent_speed", "base"}
         changes = {key: value for key, value in data.items() if key in allowed}
         if "updated" in data:
             if not data["updated"]:
@@ -185,6 +187,8 @@ class ControlCenter:
         if self._send_control is None:
             raise RuntimeError("设备控制未接入")
         mask = mask if mask & 1 else 0
+        if self._state.base.locked and mask & ~self._state.device_enable_mask:
+            raise RuntimeError("底座调整已锁定，请停止后重新启动")
         validate_enable_transition(self._state.device_enable_mask, mask, self._state.pc_auto_mode, self._state.all_devices_safe)
         self._send_control({"device_enable_mask": mask})
         self._state = self._replace_state(device_enable_mask=mask)
@@ -193,7 +197,25 @@ class ControlCenter:
         state = self._state
         if not self.running or self.stopping or self.preview_mode or self._send_control is None or state.plc_connection_generation is None:
             raise RuntimeError("请先启动 PLC 通讯")
+        if state.base.locked and action not in ("stop", "close"):
+            raise RuntimeError("底座调整已锁定，不能操作链条")
         self._send_control({"manual_chain_action": action, "manual_chain_speed": speed, "plc_generation": state.plc_connection_generation})
+
+    def move_bases(self, targets: tuple[int, int, int]) -> int:
+        state = self._state
+        if not self.running or self.stopping or state.plc_connection_generation is None or self._send_control is None:
+            raise RuntimeError("请先启动并连接 PLC")
+        if self.control_type != 2:
+            raise RuntimeError("底座调整需要实时激光采集")
+        if state.base.locked:
+            raise RuntimeError("底座调整已锁定，请停止后重新启动")
+        if state.base.ready_error:
+            raise RuntimeError(state.base.ready_error)
+        if not state.base.positions:
+            raise RuntimeError("等待底座位置反馈")
+        self._base_request_id += 1
+        self._send_control({"base_targets": targets, "base_request_id": self._base_request_id, "plc_generation": state.plc_connection_generation, "requested_at": time.monotonic()})
+        return self._base_request_id
 
     def _replace_state(self, **changes: Any) -> UiState:
         return UiState(**{field: changes.get(field, getattr(self._state, field)) for field in UiState.__dataclass_fields__})
