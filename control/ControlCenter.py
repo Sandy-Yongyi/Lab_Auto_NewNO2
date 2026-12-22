@@ -12,6 +12,7 @@ from collections.abc import Callable
 from model.utils.QueueUtil import QueueLimits
 from model.telemetry.UiState import BaseState, LogEvent, UiState, TaskState
 from model.runtime.ShutdownCoordinator import ShutdownCoordinator
+from model.motionplan.BasePositionConfig import BaseTargets
 from model.motionplan.motionutil.DeviceEnableHelper import DEVICE_ENABLE_MASK, validate_enable_transition
 
 
@@ -43,6 +44,8 @@ class ControlCenter:
         self._stop_results = limits.create("stop_results", local=True)
         self._startup_failed = False
         self._base_request_id = 0
+        self._base_mode_request_id = 0
+        self._base_mode_generation: int | None = None
         self._local_alarms: tuple[str, ...] = ()
         self._shutdown = ShutdownCoordinator(self._runtime.stop_pipeline, self._stop_results.put) if async_stop else None
         self._state = UiState.empty(strategy_name)
@@ -55,6 +58,13 @@ class ControlCenter:
     @property
     def stopping(self) -> bool:
         return self._state.stopping
+
+    @property
+    def base_mode_pending(self) -> bool:
+        state = self._state
+        if not state.running or state.stopping or state.base.finished or state.plc_connection_generation is None:
+            return False
+        return self._base_mode_generation == state.plc_connection_generation and state.base.mode_request_id < self._base_mode_request_id
 
     @property
     def strategy_name(self) -> str:
@@ -87,6 +97,7 @@ class ControlCenter:
     def start(self) -> bool:
         if self.running or self.stopping:
             return False
+        self._base_mode_generation = None
         self._startup_failed = False
         self._local_alarms = ()
         self._state = self._replace_state(running=True, chain_status="启动中", alarms=(), base=BaseState(), plc_connection_generation=None)
@@ -187,8 +198,8 @@ class ControlCenter:
         if self._send_control is None:
             raise RuntimeError("设备控制未接入")
         mask = mask if mask & 1 else 0
-        if self._state.base.locked and mask & ~self._state.device_enable_mask:
-            raise RuntimeError("底座调整已锁定，请停止后重新启动")
+        if self._state.base.exclusive or self.base_mode_pending:
+            raise RuntimeError(self._state.base.message if self._state.base.finished else "请先关闭设备底座调整")
         validate_enable_transition(self._state.device_enable_mask, mask, self._state.pc_auto_mode, self._state.all_devices_safe)
         self._send_control({"device_enable_mask": mask})
         self._state = self._replace_state(device_enable_mask=mask)
@@ -197,11 +208,27 @@ class ControlCenter:
         state = self._state
         if not self.running or self.stopping or self.preview_mode or self._send_control is None or state.plc_connection_generation is None:
             raise RuntimeError("请先启动 PLC 通讯")
-        if state.base.locked and action not in ("stop", "close"):
-            raise RuntimeError("底座调整已锁定，不能操作链条")
+        if (state.base.exclusive or self.base_mode_pending) and action not in ("stop", "close"):
+            raise RuntimeError(state.base.message if state.base.finished else "底座调整期间不能操作链条")
         self._send_control({"manual_chain_action": action, "manual_chain_speed": speed, "plc_generation": state.plc_connection_generation})
 
-    def move_bases(self, targets: tuple[int, int, int]) -> int:
+    def set_base_adjustment(self, enabled: bool) -> int:
+        state = self._state
+        if not self.running or self.stopping or state.plc_connection_generation is None or self._send_control is None:
+            raise RuntimeError("请先启动并连接 PLC")
+        if self.control_type != 2 or type(enabled) is not bool:
+            raise RuntimeError("底座调整需要实时激光采集")
+        if state.base.finished:
+            raise RuntimeError(state.base.message)
+        if enabled and (state.pc_auto_mode is not True or not state.device_enable_mask & 1):
+            raise RuntimeError("请确认 PLC 处于 PC 自动模式，并开启设备总使能")
+        request_id = max(self._base_mode_request_id, state.base.mode_request_id) + 1
+        self._send_control({"base_adjustment": enabled, "base_mode_request_id": request_id, "plc_generation": state.plc_connection_generation, "requested_at": time.monotonic()})
+        self._base_mode_request_id = request_id
+        self._base_mode_generation = state.plc_connection_generation
+        return request_id
+
+    def move_bases(self, targets: BaseTargets | tuple[int, int, int]) -> int:
         state = self._state
         if not self.running or self.stopping or state.plc_connection_generation is None or self._send_control is None:
             raise RuntimeError("请先启动并连接 PLC")
@@ -209,12 +236,18 @@ class ControlCenter:
             raise RuntimeError("底座调整需要实时激光采集")
         if state.base.locked:
             raise RuntimeError("底座调整已锁定，请停止后重新启动")
+        if not state.base.adjusting:
+            raise RuntimeError("请在设备控制中开启设备底座调整")
         if state.base.ready_error:
             raise RuntimeError(state.base.ready_error)
+        if state.base.stage not in ("ready", "rejected") or self.base_mode_pending:
+            raise RuntimeError("请等待设备底座调整就绪")
         if not state.base.positions:
             raise RuntimeError("等待底座位置反馈")
+        command: dict[str, Any] = {"base_targets": targets, "plc_generation": state.plc_connection_generation, "requested_at": time.monotonic()}
+        command["base_mode_request_id"] = state.base.mode_request_id
         self._base_request_id += 1
-        self._send_control({"base_targets": targets, "base_request_id": self._base_request_id, "plc_generation": state.plc_connection_generation, "requested_at": time.monotonic()})
+        self._send_control({**command, "base_request_id": self._base_request_id})
         return self._base_request_id
 
     def _replace_state(self, **changes: Any) -> UiState:

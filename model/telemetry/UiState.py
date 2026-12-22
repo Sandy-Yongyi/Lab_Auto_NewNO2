@@ -67,8 +67,16 @@ class BaseState:
     positions: tuple[tuple[int | None, int | None], ...] = ()
     stage: str = "idle"
     message: str = ""
-    targets: tuple[int, ...] = ()
+    targets: tuple[tuple[int, int], ...] = ()
     ready_error: str = ""
+    # 最近成功发送到 PLC 的 Z 轴指令速度，未发送或断线时为空。
+    speeds: tuple[tuple[int | None, int | None], ...] = ()
+    adjusting: bool = False
+    mode_request_id: int = 0
+
+    @property
+    def exclusive(self) -> bool:
+        return self.adjusting or self.locked
 
     @property
     def locked(self) -> bool:

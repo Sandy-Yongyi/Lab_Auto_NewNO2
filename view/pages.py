@@ -1,13 +1,15 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, Qt
+from dataclasses import dataclass
+
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtWidgets import QButtonGroup, QCheckBox, QDoubleSpinBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QProgressBar, QScrollArea, QSizePolicy
 from PySide6.QtWidgets import QTabWidget, QVBoxLayout, QWidget
 
 from model.telemetry.UiState import UiState
 from model.motionplan.motionutil.DeviceEnableHelper import validate_enable_transition
-from model.utils.MachineConfigUtil import DEFAULT_SPRAY_FUNCTIONS, resolve_spray_functions
-from view.MachineConfigSchema import SPRAY_FUNCTION_LABELS
+from model.utils.MachineConfigUtil import DEFAULT_SPRAY_FUNCTIONS, MACHINE_OFFSET_KEYS, normalize_offset_value, resolve_spray_functions
+from view.MachineConfigSchema import PARAM_LABELS, SPRAY_FUNCTION_LABELS
 from view.point_cloud_view import QtPointCloudView
 from view import theme
 from view.widgets import ControlButton, Panel, StatusBadge, RuntimeLogView
@@ -158,6 +160,7 @@ class ChainControlPanel(Panel):
         self.controller = controller
         self._control = 0
         self._online = False
+        self._base_lock = ""
         self._servo_ready = False
         self._stopped = None
         self._direction = "forward"
@@ -257,8 +260,9 @@ class ChainControlPanel(Panel):
         self.grid.setColumnStretch(1, max(1, left.width() - half_left))
         self.grid.setColumnStretch(3, max(1, right.width()))
 
-    def apply_state(self, state: UiState, available: bool) -> None:
+    def apply_state(self, state: UiState, available: bool, pending: bool = False) -> None:
         self._online = available and state.plc_connection_generation is not None
+        self._base_lock = "底座调整已锁定，请停止并重启软件" if state.base.finished else "底座调整期间禁止运行链条" if state.base.exclusive or pending else ""
         self._servo_ready = any(device.name == "伺服" and device.online for device in state.devices)
         self._control = state.manual_chain_control if self._online else 0
         self._stopped = state.chain_stopped
@@ -273,14 +277,15 @@ class ChainControlPanel(Panel):
     def _sync(self) -> None:
         owned = bool(self._control & 1)
         running = bool(self._control & 2)
-        can_edit = self._online and self._servo_ready and owned and not running
+        available = self._online and self._servo_ready and not self._base_lock
+        can_edit = available and owned and not running
         (self.open_button if owned else self.close_button).setChecked(True)
         (self.forward_button if self._direction == "forward" else self.reverse_button).setChecked(True)
         (self.run_button if running else self.stop_button).setChecked(True)
-        self.open_button.setEnabled(self._online and self._servo_ready and not owned)
+        self.open_button.setEnabled(available and not owned)
         self.close_button.setEnabled(self._online and owned and not running and self._stopped is True)
         self.direction_buttons.setEnabled(can_edit)
-        can_set_speed = self._online and self._servo_ready and owned
+        can_set_speed = available and owned
         self.speed.setEnabled(can_set_speed)
         self.confirm_speed_button.setEnabled(can_set_speed and self._speed_mm_s() != self._set_speed)
         self.run_button.setEnabled(can_edit and self._stopped is True and self._set_speed > 0)
@@ -288,7 +293,9 @@ class ChainControlPanel(Panel):
         speed_text = "当前下发链速待通讯" if self._sent_speed is None else f"当前下发链速为 {self._sent_speed * 0.06:.2f} m/min"
         self.sent_speed_hint.setText(speed_text)
         self.sent_speed_hint.setToolTip(speed_text)
-        if not self._online:
+        if self._base_lock:
+            self.hint.setText(self._base_lock)
+        elif not self._online:
             self.hint.setText("等待 PLC 通讯")
         elif not self._servo_ready:
             self.hint.setText("伺服异常，正在停止链条，停稳后关闭控制权" if owned else "伺服异常，链条控制权已关闭")
@@ -314,6 +321,8 @@ class ChainControlPanel(Panel):
         try:
             if action in ("open", "forward", "reverse", "set_speed") and not authorize(self, self.controller):
                 return
+            if self._base_lock and action not in ("stop", "close"):
+                return
             self.controller.set_manual_chain_control(action, speed)
         except Exception as exc:
             self.hint.setText(str(exc))
@@ -330,8 +339,15 @@ class DeviceControlPage(QWidget):
         self._last_mask = None
         self._pc_auto_mode = None
         self._all_safe = False
+        self._state = UiState.empty(getattr(controller, "strategy_name", "frame_by_frame"))
+        self._pending_mode: int | None = None
+        self._mode_timeout = QTimer(self)
+        self._mode_timeout.setSingleShot(True)
+        self._mode_timeout.timeout.connect(self._sync)
         layout = QVBoxLayout(self)
         panel = Panel("设备控制")
+        panel.content_layout.setContentsMargins(theme.ui_px(14), theme.ui_px(8), theme.ui_px(14), theme.ui_px(8))
+        panel.content_layout.setSpacing(theme.ui_px(6))
         title_item = panel.content_layout.itemAt(0)
         title_label = title_item.widget() if title_item is not None else None
         if isinstance(title_label, QLabel):
@@ -339,14 +355,27 @@ class DeviceControlPage(QWidget):
         self.enable_button = ControlButton("设备总使能")
         self.enable_button.setCheckable(True)
         self.enable_button.clicked.connect(self._send)
+        self.base_adjustment_button = ControlButton("设备底座调整")
+        self.base_adjustment_button.setCheckable(True)
+        self.base_adjustment_button.clicked.connect(self._toggle_base)
         self.device_grid = QGridLayout()
         self.device_grid.setHorizontalSpacing(theme.ui_px(20))
-        self.device_grid.setVerticalSpacing(theme.ui_px(10))
-        self.device_grid.addWidget(self.enable_button, 0, 0)
+        self.device_grid.setVerticalSpacing(theme.ui_px(6))
+        switches = QGridLayout()
+        switches.setHorizontalSpacing(theme.ui_px(20))
+        switches.setVerticalSpacing(theme.ui_px(6))
+        switches.setColumnStretch(0, 1)
+        switches.setColumnStretch(1, 1)
+        switches.addWidget(self.enable_button, 0, 0)
         self.enable_hint = QLabel("等待 PLC 通讯")
         self.enable_hint.setWordWrap(True)
         self.enable_hint.setStyleSheet("color: #ffffff;")
-        self.device_grid.addWidget(self.enable_hint, 0, 1)
+        switches.addWidget(self.enable_hint, 0, 1)
+        switches.addWidget(self.base_adjustment_button, 1, 0)
+        self.base_hint = QLabel()
+        self.base_hint.setWordWrap(True)
+        switches.addWidget(self.base_hint, 1, 1)
+        self.device_grid.addLayout(switches, 0, 0, 1, 2)
         for column, title in enumerate(("左侧设备", "右侧设备")):
             label = QLabel(title)
             label.setStyleSheet(f"font-weight: 700; color: {theme.CYAN};")
@@ -367,15 +396,57 @@ class DeviceControlPage(QWidget):
         layout.addStretch(1)
         self._sync()
 
+    def _mode_status(self) -> tuple[bool, str]:
+        base = self._state.base
+        if base.finished:
+            return False, base.message or "底座调整已锁定，请停止并重启软件"
+        if not self._available or self._state.plc_connection_generation is None:
+            return False, "等待 PLC 通讯"
+        if self._pending_mode is not None:
+            return False, "等待 PLC 确认底座调整开关" if self._mode_timeout.isActive() else "底座调整开关确认超时，请安全停止后重新启动"
+        if base.adjusting:
+            return True, base.ready_error or base.message or "已开启，请前往底座控制"
+        if getattr(self.controller, "control_type", 2) in (1, 3):
+            return False, "底座调整需要实时激光采集"
+        if not self.enable_button.isChecked() or self._pc_auto_mode is not True:
+            return False, "请在 PC 自动模式下开启设备总使能"
+        return True, base.message or "开启后暂停自动规划，全部 X 轴回安全位"
+
+    def _toggle_base(self, checked: bool) -> None:
+        # 以 PLC 回执为准，授权窗口打开期间也可能发生断线或状态切换。
+        self.base_adjustment_button.setChecked(self._state.base.adjusting)
+        generation = self._state.plc_connection_generation
+        try:
+            if checked and not authorize(self, self.controller):
+                return
+            if not self._mode_status()[0] or self._state.base.adjusting == checked or generation != self._state.plc_connection_generation:
+                return
+            self._pending_mode = self.controller.set_base_adjustment(checked)
+            self._mode_timeout.start(5000)
+            self.chain_control_panel.apply_state(self._state, self._available, pending=True)
+            self._sync()
+        except Exception as exc:
+            self.base_hint.setText(str(exc))
+
     def _sync(self):
-        signature = (self._available, self._pc_auto_mode, self._all_safe, self.enable_button.isChecked(), tuple(b.isChecked() for b in self.device_buttons))
+        base = self._state.base
+        can_toggle, base_hint = self._mode_status()
+        unlocked = self._available and not base.exclusive and self._pending_mode is None
+        enabled = self.enable_button.isChecked()
+        signature = (unlocked, self._pc_auto_mode, self._all_safe, enabled, tuple(b.isChecked() for b in self.device_buttons), base.adjusting, can_toggle, base_hint)
         if signature == getattr(self, "_last_sync_signature", None):
             return
-        enabled = self.enable_button.isChecked()
+        self.base_adjustment_button.setChecked(base.adjusting and not base.finished)
+        self.base_adjustment_button.setEnabled(can_toggle)
+        self.base_hint.setText(base_hint)
         can_close = self._all_safe and not any(b.isChecked() for b in self.device_buttons)
-        self.enable_button.setEnabled(self._available and (can_close if enabled else self._pc_auto_mode is True))
+        self.enable_button.setEnabled(unlocked and (can_close if enabled else self._pc_auto_mode is True))
         hint = "等待 PLC 通讯" if not self._available else "等待PC自动模式反馈，无法使能"
-        if self._available:
+        if base.finished:
+            hint = "链条和设备已锁定，请停止并重启软件"
+        elif self._available and base.exclusive:
+            hint = "底座调整中，设备自动规划已暂停"
+        elif self._available:
             if enabled:
                 hint = "设备已全部关闭并安全回位，可关闭使能" if can_close else "设备未全部关闭并安全回位，无法关闭使能"
             elif self._pc_auto_mode is not None:
@@ -384,16 +455,16 @@ class DeviceControlPage(QWidget):
         for button in self.device_buttons:
             if not enabled:
                 button.setChecked(False)
-            button.setEnabled(self._available and enabled)
-        for button in (self.enable_button, *self.device_buttons):
+            button.setEnabled(unlocked and enabled)
+        for button in (self.enable_button, self.base_adjustment_button, *self.device_buttons):
             button.setStyleSheet(f"background: #12613f; border-color: {theme.GREEN}; color: #ffffff;" if button.isChecked() else "")
-        self._last_sync_signature = (self._available, self._pc_auto_mode, self._all_safe, self.enable_button.isChecked(), tuple(b.isChecked() for b in self.device_buttons))
+        self._last_sync_signature = signature
 
     def _send(self):
         try:
             if not self._available:
                 raise RuntimeError("PLC 未连接或正在停止")
-            if not authorize(self, self.controller):
+            if not authorize(self, self.controller) or self._state.base.exclusive or self._pending_mode is not None:
                 self._set_mask(self._last_mask or 0)
                 return
             mask = 0
@@ -413,18 +484,22 @@ class DeviceControlPage(QWidget):
             button.setChecked(bool(mask & (1 << i)))
         self._sync()
 
-    def apply_state(self, state):
+    def apply_state(self, state: UiState):
+        previous_generation = self._state.plc_connection_generation
+        self._state = state
         self._pc_auto_mode = state.pc_auto_mode
         self._all_safe = state.all_devices_safe
-        self._available = state.running and not state.stopping and not state.base.finished and any(d.name == "PLC" and d.online for d in state.devices)
-        self.chain_control_panel.apply_state(state, self._available)
-        mask = state.device_enable_mask if self._available else 0
+        self._available = state.running and not state.stopping and any(d.name == "PLC" and d.online for d in state.devices)
+        if self._pending_mode is not None:
+            if not self._available or state.base.finished or state.plc_connection_generation != previous_generation or state.base.mode_request_id >= self._pending_mode:
+                self._pending_mode = None
+                self._mode_timeout.stop()
+        self.chain_control_panel.apply_state(state, self._available, pending=self._pending_mode is not None)
+        mask = state.device_enable_mask if self._available and not state.base.finished else 0
         if mask != self._last_mask or not self._available:
             self._last_mask = mask
             self._set_mask(mask)
         self._sync()
-        if state.base.locked:
-            self.enable_hint.setText(state.base.message)
 
 
 class SprayFunctionSelector(QWidget):
@@ -482,8 +557,15 @@ class SprayFunctionSelector(QWidget):
         return selected
 
 
+@dataclass
+class _DeviceDraft:
+    edits: dict[tuple[int, str], str]
+    spray_functions: tuple[str, ...] | None
+    tab: int
+
+
 class DeviceConfigurationPage(QWidget):
-    """Inline editor backed by the same persistence service as the wx dialog."""
+    """设备切换时按策略、设备保留未保存的输入，运行状态刷新不覆盖编辑框。"""
 
     def __init__(self, controller, parent=None):
         super().__init__(parent)
@@ -491,10 +573,13 @@ class DeviceConfigurationPage(QWidget):
         self.strategy_name = getattr(controller, "strategy_name", "complete_workpiece")
         self.fields: dict[str, QLineEdit] = {}
         self.flat_fields: dict[str, QLineEdit] = {}
+        self._drafts: dict[tuple[str, int], _DeviceDraft] = {}
         self._loaded_sn = None
         self._loaded_strategy = None
         self._config_loaded = False
+        self._running = getattr(controller, "running", None)
         self._stopping = False
+        self._base_locked = False
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(theme.ui_px(16))
@@ -515,6 +600,8 @@ class DeviceConfigurationPage(QWidget):
         self.parameter_title.setStyleSheet(f"font-weight: 700; font-size: {theme.ui_px(16)}px; color: {theme.CYAN};")
         editor.addWidget(self.parameter_title)
         self.spray_selector = SprayFunctionSelector()
+        for box in self.spray_selector.boxes.values():
+            box.clicked.connect(self._update_title)
         editor.addWidget(self.spray_selector)
         self.tabs = QTabWidget()
         editor.addWidget(self.tabs, 1)
@@ -535,6 +622,7 @@ class DeviceConfigurationPage(QWidget):
     def _reload_devices(self) -> None:
         from model.utils.MachineConfiguration import list_machine_devices
 
+        self._remember_draft()
         previous_sn = self.selected_device_sn
         self.selected_device_sn = None
         self.parameter_title.setText("设备参数")
@@ -546,7 +634,7 @@ class DeviceConfigurationPage(QWidget):
                 widget.deleteLater()
         self._config_loaded = False
         self.spray_selector.hide()
-        self.tabs.clear()
+        self._clear_tabs()
         self.fields = {}
         self.flat_fields = {}
         self._sync_edit_controls()
@@ -566,6 +654,9 @@ class DeviceConfigurationPage(QWidget):
             self._select_device(previous_sn if previous_sn in self.device_buttons else next(iter(self.device_buttons)))
 
     def _select_device(self, sn):
+        if self._config_loaded and sn == self._loaded_sn and self.strategy_name == self._loaded_strategy:
+            self.device_buttons[sn].setChecked(True)
+            return
         self.selected_device_sn = sn
         for device_sn, button in self.device_buttons.items():
             selected = device_sn == sn
@@ -574,11 +665,61 @@ class DeviceConfigurationPage(QWidget):
         self.parameter_title.setText(f"{self.device_buttons[sn].text()}设备参数")
         self._load_device()
 
+    def _clear_tabs(self) -> None:
+        while self.tabs.count():
+            tab = self.tabs.widget(0)
+            self.tabs.removeTab(0)
+            if tab is not None:
+                tab.deleteLater()
+
+    def _current_text(self) -> dict[tuple[int, str], str]:
+        return {(tab, key): field.text() for tab, fields in enumerate((self.fields, self.flat_fields)) for key, field in fields.items()}
+
+    def _current_spray(self) -> tuple[str, ...]:
+        return tuple(name for name, box in self.spray_selector.boxes.items() if box.isChecked()) if not self.spray_selector.isHidden() else ()
+
+    def _mark_saved(self) -> None:
+        self._saved_text = self._current_text()
+        self._saved_spray = self._current_spray()
+        self._update_title()
+
+    def _update_title(self) -> None:
+        if not self._config_loaded:
+            return
+        changed = self._current_text() != self._saved_text or self._current_spray() != self._saved_spray
+        name = self.device_buttons[self.selected_device_sn].text()
+        self.parameter_title.setText(f"{name}设备参数" + ("（未保存）" if changed else ""))
+        if changed and self.save_button.isEnabled():
+            self.save_result.setStyleSheet("color: #ffffff;")
+            self.save_result.setText("修改尚未保存。" + (self._update_timing() if self._running and self.strategy_name != "continuous_bidirectional" else "点击保存后生效。"))
+
+    def _remember_draft(self) -> None:
+        if not self._config_loaded or self._loaded_sn is None or self._loaded_strategy is None:
+            return
+        edits = {key: text for key, text in self._current_text().items() if text != self._saved_text[key]}
+        spray = self._current_spray()
+        if edits or spray != self._saved_spray:
+            self._drafts[self._loaded_strategy, self._loaded_sn] = _DeviceDraft(edits, spray if spray != self._saved_spray else None, self.tabs.currentIndex())
+
+    def _restore_draft(self, sn: int) -> None:
+        draft = self._drafts.pop((self.strategy_name, sn), None)
+        if draft is None:
+            return
+        for (tab, key), text in draft.edits.items():
+            field = (self.fields, self.flat_fields)[tab].get(key)
+            if field is not None:
+                field.setText(text)
+        if draft.spray_functions and not self.spray_selector.isHidden():
+            self.spray_selector.load({"spray_functions": draft.spray_functions})
+        self.tabs.setCurrentIndex(draft.tab)
+        self._update_title()
+
     def _load_device(self) -> None:
         from model.utils.MachineConfiguration import load_machine_config_for_ui
         from view.MachineConfigSchema import parameter_order
 
-        self.tabs.clear()
+        self._remember_draft()
+        self._clear_tabs()
         self.spray_selector.hide()
         self.fields = {}
         self.flat_fields = {}
@@ -605,10 +746,16 @@ class DeviceConfigurationPage(QWidget):
         self._loaded_sn = sn
         self._loaded_strategy = self.strategy_name
         self._config_loaded = bool(self.fields)
-        preview = getattr(self.controller, "preview_mode", False)
+        self._mark_saved()
+        self._restore_draft(sn)
         self._sync_edit_controls()
-        self.save_result.setStyleSheet("color: #ffffff;")
-        self.save_result.setText("预览模式：设备参数只读，不会写入生产配置。" if preview else "参数可直接修改，点击保存才生效")
+
+    def _update_timing(self) -> str:
+        if self.strategy_name == "complete_workpiece":
+            return "新入队的工件使用新参数，已入队工件沿用原参数。"
+        if self.strategy_name == "frame_by_frame":
+            return "控制进程收到更新后，下一帧使用新参数。"
+        return "更新已加入控制队列。"
 
     def _sync_edit_controls(self) -> None:
         preview = getattr(self.controller, "preview_mode", False)
@@ -616,7 +763,20 @@ class DeviceConfigurationPage(QWidget):
         for field in (*self.fields.values(), *self.flat_fields.values()):
             field.setReadOnly(not editable)
         self.spray_selector.setEnabled(editable)
-        self.save_button.setEnabled(editable)
+        self.save_button.setEnabled(editable and not self._base_locked)
+        if not self._config_loaded:
+            return
+        self.save_result.setStyleSheet("color: #ffffff;")
+        if preview:
+            self.save_result.setText("预览模式：设备参数只读，不会写入生产配置。")
+        elif self._stopping:
+            self.save_result.setText("正在停止，请等待停止完成后修改参数。")
+        elif self._base_locked:
+            self.save_result.setText("底座调整期间可暂存编辑，退出调整或按提示重启后再保存。")
+        elif self._running and self.strategy_name in ("frame_by_frame", "complete_workpiece"):
+            self.save_result.setText("运行中可修改并保存。" + self._update_timing())
+        else:
+            self.save_result.setText("参数可直接修改，点击保存才生效")
 
     def _add_config_tab(self, title: str, config: dict, target: dict[str, QLineEdit], order: list[tuple[str, str]]) -> None:
         content = QWidget()
@@ -627,6 +787,7 @@ class DeviceConfigurationPage(QWidget):
         for index, (key, label) in enumerate(order):
             default = config.get("x_status_offset", 100) if key in ("front_status_offset", "after_status_offset") else ""
             field = QLineEdit(str(config.get(key, default)))
+            field.textEdited.connect(self._update_title)
             field.setStyleSheet(f"padding: {theme.ui_px(4)}px;")
             field.setMinimumWidth(0)
             field.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -645,10 +806,26 @@ class DeviceConfigurationPage(QWidget):
         scroller.setWidget(content)
         self.tabs.addTab(scroller, title)
 
+    def _read_parameters(self, tab: int, fields: dict[str, QLineEdit]) -> dict[str, int]:
+        values = {}
+        for key, field in fields.items():
+            label = PARAM_LABELS.get(key, key)
+            try:
+                value = int(field.text().strip())
+                if key in MACHINE_OFFSET_KEYS and normalize_offset_value(value) != value:
+                    raise ValueError
+            except ValueError as exc:
+                self.tabs.setCurrentIndex(tab)
+                field.setFocus()
+                expected = "正整数" if key in MACHINE_OFFSET_KEYS else "整数"
+                raise ValueError(f"请为{self.tabs.tabText(tab)}中的「{label}」输入{expected}") from exc
+            values[key] = value
+        return values
+
     def _save_device(self) -> None:
-        from model.utils.MachineConfiguration import save_machine_config_from_ui
+        from model.utils.MachineConfiguration import RuntimeConfigUpdateError, save_machine_config_from_ui
         try:
-            if getattr(self.controller, "preview_mode", False) or not self._config_loaded or self._stopping:
+            if not self.save_button.isEnabled() or getattr(self.controller, "preview_mode", False) or getattr(self.controller, "base_mode_pending", False) is True:
                 return
             target = (self._loaded_sn, self._loaded_strategy, tuple(self.fields.values()), tuple(self.flat_fields.values()))
             if self._loaded_sn != self.selected_device_sn or self._loaded_strategy != self.strategy_name:
@@ -657,28 +834,34 @@ class DeviceConfigurationPage(QWidget):
                 self.save_result.setText("未获得保存授权，修改尚未保存。")
                 return
             current = (self._loaded_sn, self._loaded_strategy, tuple(self.fields.values()), tuple(self.flat_fields.values()))
-            if self._stopping or target != current or self._loaded_sn != self.selected_device_sn or self._loaded_strategy != self.strategy_name:
+            if not self.save_button.isEnabled() or target != current or self._loaded_sn != self.selected_device_sn or self._loaded_strategy != self.strategy_name:
                 raise ValueError("运行或设备状态已改变，请重新选择设备后保存")
+            if getattr(self.controller, "base_mode_pending", False) is True:
+                raise ValueError("请等待 PLC 确认底座调整开关")
             if self._loaded_sn is None:
                 raise ValueError("尚未选择设备")
-            values: dict[str, int | list[str] | dict[str, int]] = {key: int(field.text().strip()) for key, field in self.fields.items()}
+            values: dict[str, int | list[str] | dict[str, int]] = {**self._read_parameters(0, self.fields)}
             if not self.spray_selector.isHidden():
                 values["spray_functions"] = self.spray_selector.selected_functions()
             if self.flat_fields:
-                values["flat"] = {key: int(field.text().strip()) for key, field in self.flat_fields.items()}
-            control_queue = getattr(self.controller, "control_queue", None)
+                values["flat"] = self._read_parameters(1, self.flat_fields)
+            control_queue = getattr(self.controller, "control_queue", None) if self._running is not False else None
             save_machine_config_from_ui(self._loaded_sn, values, control_queue=control_queue, strategy_name=self.strategy_name,
                                         config_dir=getattr(self.controller, "config_dir", None))
-            self.save_result.setText("设备参数已保存，更新已加入控制队列。" if control_queue is not None else "设备参数已保存，将在下次启动时加载。")
+            self._mark_saved()
+            self.save_result.setText("设备参数已保存。" + self._update_timing() if control_queue is not None else "设备参数已保存，将在下次启动时加载。")
             self.save_result.setStyleSheet(f"color: {theme.GREEN};")
+        except RuntimeConfigUpdateError as exc:
+            self.save_result.setText(str(exc))
+            self.save_result.setStyleSheet(f"color: {theme.RED};")
         except Exception as exc:
             self.save_result.setText(f"保存失败：{exc}")
             self.save_result.setStyleSheet(f"color: {theme.RED};")
 
     def apply_state(self, state: UiState) -> None:
-        locked = state.stopping or state.base.locked
-        if self._stopping != locked:
-            self._stopping = locked
+        status = (state.running, state.stopping, state.base.exclusive or getattr(self.controller, "base_mode_pending", False) is True)
+        if status != (self._running, self._stopping, self._base_locked):
+            self._running, self._stopping, self._base_locked = status
             self._sync_edit_controls()
         if self.strategy_name != state.strategy_name:
             self.strategy_name = state.strategy_name

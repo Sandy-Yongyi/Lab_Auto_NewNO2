@@ -50,9 +50,7 @@ class MasterEnableGateTests(unittest.TestCase):
 
     def test_worker_checks_live_feedback_not_only_ui_permission(self):
         from control.PlcCommunicationProcess import PlcCommunicationProcess
-        p = PlcCommunicationProcess.__new__(PlcCommunicationProcess)
-        p.control_queue = queue.Queue()
-        p.device_enable_mask = 0
+        p = PlcCommunicationProcess(queue.Queue(), queue.Queue(), queue.Queue())
         p.plc_data = SimpleNamespace(Status=1)
         p._all_devices_at_safe = lambda: True
         p.control_queue.put({"device_enable_mask": 1})
@@ -69,11 +67,11 @@ class MasterEnableGateTests(unittest.TestCase):
 
     def test_safe_feedback_checks_every_axis_and_rejects_unknown_mapping(self):
         from control.PlcCommunicationProcess import PlcCommunicationProcess
-        from model.motionplan.motionutil.MotionToTarget import MotionToTarget
+        from model.motionplan.frame_by_frame.MotionFrameByFramePlanning import MotionFrameByFramePlanning
         from model.MovingFrameData import ReceiveMovingFrameData
         p = PlcCommunicationProcess.__new__(PlcCommunicationProcess)
         p.strategy_name = "frame_by_frame"
-        p.frame_by_frame_motion_planner = SimpleNamespace(motion_to_target=MotionToTarget())
+        p.frame_by_frame_motion_planner = MotionFrameByFramePlanning()
         p.plc_data = ReceiveMovingFrameData()
         p.machine_config = {"2": dict(type="H2D_XYservo", install_orietation="left", axis_type=["y", "x"], safe_pos=[0, 0])}
         self.assertTrue(p._all_devices_at_safe())
@@ -85,10 +83,13 @@ class MasterEnableGateTests(unittest.TestCase):
 
     def test_rejected_latest_request_restores_button_request_but_stale_reply_does_not(self):
         import time
+        from unittest.mock import patch
         from control.PipelineRuntime import PipelineRuntime
+        from control.PlcCommunicationProcess import PlcCommunicationProcess
         runtime = PipelineRuntime()
         runtime.ui_status_queue = queue.Queue()
-        runtime.plc_handler = SimpleNamespace(is_alive=lambda: True)
+        runtime.plc_handler = PlcCommunicationProcess(queue.Queue(), queue.Queue(), queue.Queue())
+        self.enterContext(patch.object(runtime.plc_handler, "is_alive", return_value=True))
         runtime.send_control({"device_enable_mask": 1})
         old_id = runtime._enable_request_id
         runtime.send_control({"device_enable_mask": 0})

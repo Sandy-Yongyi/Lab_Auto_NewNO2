@@ -228,8 +228,7 @@ class PlcCommunicationProcess(multiprocessing.Process):
             if not self.simulation_mode:
                 if not self._initialize_connection():
                     return  # 连接失败退出进程
-            time.sleep(5)  # TODO: 调试时使用，正式环境可移除或调整为更短时间，确保PLC连接稳定后再进入主循环
-            # 主处理循环
+            # TCP 连接已发出初始帧，首个正常轮询周期即可读取反馈。
             self._run_main_loop()
 
         except Exception as e:
@@ -401,10 +400,15 @@ class PlcCommunicationProcess(multiprocessing.Process):
             if not self._update_plc_data():
                 continue
             self._process_lidar_status_update()
-            if not self._handle_realtime_queue_overflow():
+            receive_data = not self._handle_realtime_queue_overflow()
+            complete_mode = is_complete_workpiece_mode(self.strategy_name)
+            if receive_data and not complete_mode:
                 self._process_pending_scan_data()
             self._protect_manual_chain()
             self._update_enable_value()
+            # 整件模式在分枪、入队时固定参数，需先处理本周期收到的更新。
+            if receive_data and complete_mode:
+                self._process_pending_scan_data()
             stopping_chain = self.manual_chain_shutdown.is_set()
             if stopping_chain:
                 self.manual_chain_control &= ~2
@@ -418,6 +422,7 @@ class PlcCommunicationProcess(multiprocessing.Process):
                 logger.debug(f"moving now send moving_frame {moving_frame}")
                 try:
                     self.plc.send_frame(moving_frame)
+                    self.base_planner.record_sent(moving_frame)
                     self._manual_chain_sent_speed = moving_frame.ChainSpeed
                     if stopping_chain:
                         self.manual_chain_stop_sent.set()
@@ -913,7 +918,8 @@ class PlcCommunicationProcess(multiprocessing.Process):
                     base_block_data = payload.get("data")
                     for sn in self.frame_queue_manager.queues[direction].keys():
                         block_data = self._build_machine_workpiece(base_block_data, sn)
-                        frame_item = {"stop_pulse": stop_pulse, "data": block_data}
+                        # push_workpiece 会深拷贝整个队列项，连同本次分枪使用的设备参数一起固定。
+                        frame_item = {"stop_pulse": stop_pulse, "data": block_data, "machine_cfg": self.machine_config[str(sn)], "runtime_cfg": self.runtime_machine_config[sn]}
                         logger.info(f"Push complete workpiece data to queue: direction={direction}, sn={sn}, stop_pulse={stop_pulse}, block_data={block_data}")
                         success, insert_index, shifted = self.frame_queue_manager.push_workpiece(direction=direction, sn=sn, data=frame_item)
                         if success and insert_index is not None:
@@ -1265,6 +1271,42 @@ class PlcCommunicationProcess(multiprocessing.Process):
                 self._manual_chain_direction_bit = 4 if action == "forward" else 0
                 self.manual_chain_control = 3 | self._manual_chain_direction_bit
 
+    def _set_base_adjustment(self, message: dict) -> None:
+        was_adjusting = self.base_planner.state.adjusting
+        self.base_planner.set_adjustment(self, message)
+        if was_adjusting or not self.base_planner.state.adjusting:
+            return
+        # 专用模式开启时抛弃旧规划的动作状态。退出时保持设备位关闭，不触发普通关机的 Y/R/Z 回位。
+        self.last_operate_state = 0
+        for cfg in self.machine_config.values():
+            sn = cfg["sn"]
+            self.device_returning_to_origin[sn] = False
+            self.device_origin_complete[sn] = False
+            if self.strategy_name == "frame_by_frame" and self.frame_by_frame_motion_planner is not None:
+                self.frame_by_frame_motion_planner._reset_device_motion_state(sn, cfg["type"])
+            elif self.strategy_name == "complete_workpiece" and self.complete_workpiece_planner is not None:
+                self.complete_workpiece_planner._reset_device_motion_state(cfg["type"], sn)
+
+    def _apply_device_enable(self, msg: dict) -> None:
+        if self.base_planner.state.exclusive:
+            return
+        mask = msg["device_enable_mask"]
+        if type(mask) is not int or not 0 <= mask <= DEVICE_ENABLE_MASK:
+            logger.warning("Invalid device enable mask")
+            return
+        self._enable_request_id = msg.get("device_enable_request_id")
+        target = mask if mask & 1 else 0
+        pc_auto = bool(int(self.plc_data.Status) & 2) if getattr(self, "plc_data", None) is not None else None
+        try:
+            validate_enable_transition(getattr(self, "device_enable_mask", 0), target, pc_auto, self._all_devices_at_safe())
+        except ValueError as exc:
+            self._enable_error = str(exc)
+            logger.warning(f"Device enable command rejected: {exc}")
+            self._publish_ui_status(connected=True, force=True)
+            return
+        self.device_enable_mask = target
+        self._enable_error = ""
+
     def _update_enable_value(self):
         try:
             while not self.control_queue.empty():
@@ -1274,33 +1316,21 @@ class PlcCommunicationProcess(multiprocessing.Process):
                     logger.warning("control_queue msg is not dict, skipped")
                     continue
 
+                if "base_adjustment" in msg:
+                    self._set_base_adjustment(msg)
+                    continue
                 if "base_targets" in msg:
                     self.base_planner.request(msg)
                     continue
 
                 if "manual_chain_action" in msg:
-                    if self.base_planner.state.locked and msg["manual_chain_action"] not in ("stop", "close"):
+                    if self.base_planner.state.exclusive and msg["manual_chain_action"] not in ("stop", "close"):
                         continue
                     self._apply_manual_chain_command(msg)
                     continue
 
                 if "device_enable_mask" in msg:
-                    mask = msg["device_enable_mask"]
-                    if type(mask) is int and 0 <= mask <= DEVICE_ENABLE_MASK:
-                        self._enable_request_id = msg.get("device_enable_request_id")
-                        target = mask if mask & 1 else 0
-                        pc_auto = bool(int(self.plc_data.Status) & 2) if getattr(self, "plc_data", None) is not None else None
-                        try:
-                            validate_enable_transition(getattr(self, "device_enable_mask", 0), target, pc_auto, self._all_devices_at_safe())
-                        except ValueError as exc:
-                            self._enable_error = str(exc)
-                            logger.warning(f"Device enable command rejected: {exc}")
-                            self._publish_ui_status(connected=True, force=True)
-                            continue
-                        self.device_enable_mask = target
-                        self._enable_error = ""
-                    else:
-                        logger.warning("Invalid device enable mask")
+                    self._apply_device_enable(msg)
                     continue
 
                 if "lidar_scan_speed" in msg and is_continuous_bidirectional_mode(self.strategy_name):
@@ -1310,7 +1340,7 @@ class PlcCommunicationProcess(multiprocessing.Process):
 
                 # machine config
                 if "machine" in msg:
-                    if self.base_planner.state.locked:
+                    if self.base_planner.state.exclusive:
                         self.base_planner.abort("运动期间设备配置发生变化")
                         continue
                     machine_msg = msg.get("machine")
@@ -1369,6 +1399,9 @@ class PlcCommunicationProcess(multiprocessing.Process):
         if not hasattr(self, "runtime_spray_config"):
             self.runtime_spray_config = {}
         for key, value in spray_cfg.items():
+            if key == "base_move_timeout_s":
+                # 底座超时仅使用启动时加载的 SprayConfig.toml。
+                continue
             self.runtime_spray_config[key] = value
         logger.info(f"Spray runtime config updated: {self.runtime_spray_config}")
 

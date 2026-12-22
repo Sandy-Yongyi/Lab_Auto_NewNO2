@@ -1,4 +1,4 @@
-left_lidar_ids = ["2"]
+left_lidar_ids = ["1"]
 right_lidar_ids = []
 left_upper_lidar_ids = []
 right_upper_lidar_ids = []

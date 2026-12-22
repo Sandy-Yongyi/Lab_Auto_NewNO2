@@ -4,9 +4,19 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from model.motionplan.BasePositionConfig import BASE_TYPES, SIDES, base_pairs, normalize_targets, rail_ends, save_base_positions, validate_base_files
+from model.motionplan.BasePositionConfig import BASE_TYPES, SIDES, base_pairs, base_settings_match, normalize_targets, rail_ends, save_base_positions, validate_base_files
 from model.motionplan.motionutil.MachineAxisMap import get_axis_position_limits
 from model.utils.TomlLoader import TomlLoader
+
+
+def _copy_with_bases_at_zero(path: Path) -> None:
+    """只重置临时副本的 Z 安全位和行程，不依赖上一次现场调整的位置。"""
+    path.write_bytes((Path("model/tomls") / path.name).read_bytes())
+    changes = {}
+    for pair, stroke in zip(base_pairs(TomlLoader.load(path)), (0, 0, 5000)):
+        for device in pair:
+            changes[str(device["sn"])] = {"safe_pos": [0, *device["safe_pos"][1:]], "max_limit_pos": [stroke, *device["max_limit_pos"][1:]]}
+    TomlLoader.save(changes, path)
 
 
 class BasePositionConfigTests(unittest.TestCase):
@@ -14,7 +24,7 @@ class BasePositionConfigTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.path = Path(temporary.name) / "MachineConfig2.toml"
-        self.path.write_bytes(Path("model/tomls/MachineConfig2.toml").read_bytes())
+        _copy_with_bases_at_zero(self.path)
         self.config = TomlLoader.load(self.path)
 
     def test_pairs_follow_plc_order_for_every_strategy(self):
@@ -22,7 +32,9 @@ class BasePositionConfigTests(unittest.TestCase):
             config = TomlLoader.load(f"model/tomls/MachineConfig{strategy}.toml")
             pairs = base_pairs(config)
             self.assertEqual((5000, 5000), rail_ends(pairs))
-            self.assertEqual(((0, 0), (0, 0), (5000, 5000)), tuple(tuple(device["max_limit_pos"][0] for device in pair) for pair in pairs))
+            for devices in zip(*pairs):
+                inner, side, top = (device["safe_pos"][0] for device in devices)
+                self.assertEqual((side - inner, top - side, 5000 - top), tuple(device["max_limit_pos"][0] for device in devices))
             self.assertEqual(((0, 4), (1, 5), (2, 6)), tuple(tuple(device["sn"] for device in pair) for pair in pairs))
             for kind, pair in zip(BASE_TYPES, pairs):
                 self.assertEqual(SIDES, tuple(device["install_orietation"] for device in pair))
@@ -37,18 +49,73 @@ class BasePositionConfigTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             base_pairs(self.config)
 
-    def test_normalization_checks_both_sides_before_and_after_clamping(self):
-        self.assertEqual((200, 200, 200), normalize_targets(self.config, [1000, 900, 200]))
-        self.assertEqual((100, 200, 200), normalize_targets(self.config, (100, 300, 200)))
+    def test_normalization_checks_both_sides_without_clamping(self):
+        for invalid in ([1000, 900, 200], (100, 300, 200), (0, 2000, 200)):
+            with self.subTest(targets=invalid), self.assertRaisesRegex(ValueError, "不符合"):
+                normalize_targets(self.config, invalid)
         self.config["6"]["max_limit_pos"][0] = 900
         self.config["6"]["safe_pos"][0] = 100
         self.config["5"]["safe_pos"][0] = 100
         self.config["4"]["safe_pos"][0] = 100
         self.config["4"]["min_limit_pos"][0] = 50
-        self.assertEqual((50, 1000, 1000), normalize_targets(self.config, (50, 1000, 1000)))
+        self.assertEqual(((50, 50), (1000, 1000), (1000, 1000)), normalize_targets(self.config, (50, 1000, 1000)))
+        self.assertEqual(((0, 80), (3000, 80), (3000, 1000)), normalize_targets(self.config, [[0, 80], [3000, 80], [3000, 1000]]))
+        with self.assertRaisesRegex(ValueError, "设备 4"):
+            normalize_targets(self.config, ((0, 1001), (100, 80), (5000, 1000)))
+        with self.assertRaisesRegex(ValueError, "右侧.*内翻转.*侧面云雀"):
+            normalize_targets(self.config, ((0, 50), (100, 40), (5000, 1000)))
         for targets in (None, [0, 0], [0, 1, 2, 3], [False, 0, 0], [50, 50.0, 70], [1001, 600, 600], [50, 40, 60], [-1, 0, 0]):
             with self.subTest(targets=targets), self.assertRaises(ValueError):
                 normalize_targets(self.config, targets)
+
+    def test_invalid_paired_targets_never_write_any_strategy(self):
+        before = {path: path.read_bytes() for path in (self.path, *self.copy_other_strategies())}
+        for invalid in (None, 10, (10,), (0, 1, 2), (1, None), (False, 1), ("2", 3), (2, 3.5), (-1, 2), (5001, 2), (1, 5001)):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                save_base_positions(self.path, self.config, ((0, 0), invalid, (500, 700)))
+        for invalid in (((0, 0), (2000, 100), (200, 700)), ((0, 0), (200, 2000), (300, 200)), ((100, 900), (200, 100), (300, 200))):
+            with self.subTest(targets=invalid), self.assertRaisesRegex(ValueError, "不符合"):
+                save_base_positions(self.path, self.config, invalid)
+        self.assertEqual(before, {path: path.read_bytes() for path in before})
+
+    def test_independent_adjustments_persist_both_rails_and_match_only_all_six_axes(self):
+        paths = [self.path, *self.copy_other_strategies()]
+        targets = ((1000, 100), (2500, 100), (4200, 2000))
+        self.assertEqual(targets, normalize_targets(self.config, targets))
+        save_base_positions(self.path, self.config, targets)
+        for path in paths:
+            pairs = base_pairs(TomlLoader.load(path))
+            self.assertTrue(base_settings_match(pairs, targets, targets))
+            self.assertFalse(base_settings_match(pairs, ((1000, 90), *targets[1:]), targets))
+            self.assertFalse(base_settings_match(pairs, targets, ()))
+            for devices, positions, strokes in zip(pairs, targets, ((1500, 0), (1700, 1900), (800, 3000))):
+                self.assertEqual(positions, tuple(device["safe_pos"][0] for device in devices))
+                self.assertEqual(strokes, tuple(device["max_limit_pos"][0] for device in devices))
+            pairs[1][1]["max_limit_pos"][0] -= 1
+            self.assertFalse(base_settings_match(pairs, targets, targets))
+
+        # 仅右侧再次调整，左侧的安全位、行程和零点都应保持不变。
+        snapshots = {path: TomlLoader.load(path) for path in paths}
+        updated = ((1000, 300), (2500, 800), (4200, 5000))
+        save_base_positions(paths[1], TomlLoader.load(paths[1]), updated)
+        for path, expected in snapshots.items():
+            config = TomlLoader.load(path)
+            for sn in ("0", "1", "2"):
+                self.assertEqual(expected[sn], config[sn])
+            self.assertTrue(base_settings_match(base_pairs(config), updated, updated))
+            self.assertEqual((500, 4200, 0), tuple(config[sn]["max_limit_pos"][0] for sn in ("4", "5", "6")))
+
+    def test_each_side_uses_its_own_rail_end_when_saving_and_reloading(self):
+        self.config["6"]["max_limit_pos"][0] = 3500
+        TomlLoader.save(self.config, self.path)
+        targets = ((0, 600), (2400, 2000), (4500, 2800))
+        save_base_positions(self.path, self.config, targets)
+        saved = TomlLoader.load(self.path)
+        self.assertEqual((5000, 3500), rail_ends(base_pairs(saved)))
+        self.assertEqual((500, 700), (saved["2"]["max_limit_pos"][0], saved["6"]["max_limit_pos"][0]))
+        self.assertEqual(targets, normalize_targets(saved, targets))
+        with self.assertRaisesRegex(ValueError, "右侧设备 6"):
+            normalize_targets(saved, ((0, 600), (2400, 2000), (4500, 3501)))
 
     def test_full_stroke_remains_available_for_subsequent_adjustments(self):
         validate_base_files(self.path, self.config)
@@ -103,7 +170,7 @@ class BasePositionConfigTests(unittest.TestCase):
     def copy_other_strategies(self):
         paths = [self.path.with_name(f"MachineConfig{code}.toml") for code in (1, 3)]
         for path in paths:
-            path.write_bytes((Path("model/tomls") / path.name).read_bytes())
+            _copy_with_bases_at_zero(path)
         return paths
 
     def test_strategies_follow_shared_bases_and_keep_individual_settings(self):
@@ -124,9 +191,10 @@ class BasePositionConfigTests(unittest.TestCase):
 
     def test_differing_physical_limits_reject_all_writes(self):
         first, third = self.copy_other_strategies()
+        original = third.read_bytes()
         for change in ({"z_position": 3001}, {"min_limit_pos": [-1, 0, 0, -180]}, {"max_limit_pos": [4900, 1200, 1500, 180]}):
             with self.subTest(change=change):
-                third.write_bytes((Path("model/tomls") / third.name).read_bytes())
+                third.write_bytes(original)
                 TomlLoader.save({"6": change}, third)
                 before = {path: path.read_bytes() for path in (self.path, first, third)}
                 with self.assertRaisesRegex(ValueError, third.name):

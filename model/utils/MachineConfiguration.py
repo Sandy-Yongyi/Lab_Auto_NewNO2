@@ -148,6 +148,10 @@ def list_machine_devices(strategy_name="frame_by_frame", *, config_dir=None) -> 
     )
 
 
+class RuntimeConfigUpdateError(RuntimeError):
+    """配置文件已写入，但本次运行未收到更新。"""
+
+
 def save_machine_config_from_ui(sn: int, values: dict, control_queue=None, strategy_name="frame_by_frame", *, config_dir=None):
     """保存机器配置并通知PLC进程"""
     param_range_rules = _get_param_range_rules(sn, strategy_name, config_dir)
@@ -162,9 +166,9 @@ def save_machine_config_from_ui(sn: int, values: dict, control_queue=None, strat
         _validate_params(values, param_range_rules)
         normalized_values = _normalize_ui_values_for_save(values)
     toml_path = _get_toml_path(strategy_name, config_dir)
-    _save_to_toml(sn, normalized_values, toml_path, english=strategy_name == "continuous_bidirectional")
+    update = _save_to_toml(sn, normalized_values, toml_path, english=strategy_name == "continuous_bidirectional")
     if control_queue is not None:
-        _notify_plc(sn, normalized_values, control_queue, toml_path, english=strategy_name == "continuous_bidirectional")
+        _notify_plc(sn, update, control_queue)
 
 
 def _validate_params(values: dict, param_range_rules: dict):
@@ -188,26 +192,15 @@ def _save_to_toml(sn: int, values: dict, toml_path: str, english=False):
         merged_config[FLAT_CONFIG_KEY] = {**(existing_config.get(FLAT_CONFIG_KEY) or {}), **values[FLAT_CONFIG_KEY]}
     cfg[sn_key] = merged_config
     TomlLoader.save(cfg, toml_path)
+    # 仅下发本次保存的参数，避免用文件中的整段配置覆盖运行时已收紧的轴限位。
+    return {key: merged_config[key] for key in values}
 
 
-def _notify_plc(sn: int, values: dict, control_queue, toml_path: str, english=False):
+def _notify_plc(sn: int, values: dict, control_queue):
     """通知PLC进程配置已更新"""
     try:
-        cfg = TomlLoader.load(toml_path)
-        sn_key = str(sn)
-        if sn_key in cfg:
-            full_config = cfg[sn_key].copy()
-            # 构建通知消息
-            config_update_msg = {"machine": {"sn": sn, **full_config}}
-            control_queue.put(config_update_msg)
-            logger.info(f"{sn} send config to plc: {config_update_msg}")
-            print(f"Device SN[{sn}] settings sent to PLC process." if english else f"已通知PLC进程更新SN[{sn}]的配置：{config_update_msg}")
-        else:
-            # 如果配置文件中不存在该SN，只发送UI传过来的值
-            config_update_msg = {"machine": {"sn": sn, **values}}
-            control_queue.put(config_update_msg)
-            logger.info(f"{sn} send config to plc (new SN): {config_update_msg}")
-            print(f"New device SN[{sn}] settings sent to PLC process." if english else f"已通知PLC进程更新SN[{sn}]的配置(新SN): {config_update_msg}")
+        control_queue.put({"machine": {"sn": sn, **values}})
     except Exception as e:
         logger.error(f"send config to plc failed: {e}")
-        print(f"Failed to notify PLC process: {e}" if english else f"通知PLC进程失败: {e}")
+        raise RuntimeConfigUpdateError(f"参数已写入文件，在线更新失败。请重新保存或停止后再启动。{e}") from e
+    logger.info(f"SN[{sn}] settings sent to PLC process: {values}")

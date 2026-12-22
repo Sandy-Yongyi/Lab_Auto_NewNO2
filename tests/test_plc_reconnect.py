@@ -5,6 +5,7 @@ from unittest.mock import Mock, call, patch
 from acquisition_sdk._internal.plc.PlcCommon import BasePlc
 from control.PlcCommunicationProcess import PlcCommunicationProcess
 from model.MovingFrameData import END, START, ReceiveMovingFrameData, SendMovingFrameData
+from model.utils.UiTelemetry import UiStatusPublisher
 
 
 class PlcReconnectTests(unittest.TestCase):
@@ -15,6 +16,27 @@ class PlcReconnectTests(unittest.TestCase):
         self.process._heartbeat.sleep = Mock()
         self.process.plc = BasePlc("1", {"tcp_ip": "127.0.0.1", "tcp_port": 20001, "udp_ip": "127.0.0.1", "udp_port": 6002})
         self.initial_frame = START + bytes(SendMovingFrameData.FRAME_SIZE) + END
+
+    def test_startup_reads_and_publishes_first_reply_in_one_poll_cycle(self):
+        process = self.process
+        process.plc_config["1"] = {"connection_type": "tcp"}
+        process._update_chain_status = Mock()
+        feedback = Queue()
+        process.ui_status = UiStatusPublisher(feedback, "plc")
+        socket = Mock()
+        socket.recv.return_value = START + ReceiveMovingFrameData(ChainPulse=42, Status=3).to_bytes() + END
+        with patch.object(process, "_initialize_runtime_state"), patch.object(process, "plc_manager") as manager, \
+                patch("acquisition_sdk._internal.plc.PlcCommon.socket.socket", return_value=socket), \
+                patch("control.PlcCommunicationProcess.time.sleep", side_effect=[None, SystemExit]) as sleep, \
+                patch.object(process, "_process_lidar_status_update", side_effect=SystemExit), self.assertRaises(SystemExit):
+            manager.get_plc.return_value = process.plc
+            process.run()
+        sleep.assert_called_once_with(0.05)
+        socket.sendall.assert_called_once_with(self.initial_frame)
+        socket.recv.assert_called_once()
+        status = feedback.get_nowait()
+        self.assertTrue(status["connected"])
+        self.assertEqual((42, 3), (status["pulse"], status["plc_status"]))
 
     def test_reconnect_sends_initial_frame_before_reading_feedback(self):
         disconnected = Mock()

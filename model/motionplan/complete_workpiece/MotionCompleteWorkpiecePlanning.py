@@ -9,6 +9,7 @@ from model.motionplan.motionutil.MotionCleaningPlanning import MotionCleaningPla
 from model.motionplan.complete_workpiece.MotionOutFxCompleteWorkpiecePlanning import MotionOutFxCompleteWorkpiecePlanning
 from model.motionplan.motionutil.MotionToTarget import MotionToTarget
 from model.motionplan.complete_workpiece.MotionXNSidePlanning import MotionXNSidePlanning
+from model.motionplan.complete_workpiece.WorkpieceMotionHelper import WorkpieceMotionHelper
 from model.MovingFrameData import SendMovingFrameData, create_axis_list
 from model.utils.LoggerUtil import logger
 from model.motionplan.motionutil.MotionUtil import MotionUtil
@@ -154,6 +155,8 @@ class MotionCompleteWorkpiecePlanning:
                 proc.device_returning_to_origin[sn] = False
                 proc.device_origin_complete[sn] = False
 
+                # 仅自动加工按工件固定参数，清洗、关闭回安全位和轴限位始终读取当前配置。
+                machine_cfg, runtime_cfg = WorkpieceMotionHelper.queued_config(device_queue, machine_cfg, runtime_cfg)
                 device_stop_chain = False
                 if machine_type == "out_fx":
                     axis_cmds, done, device_stop_chain = self.out_fx_planner.auto_out_fx_complete_move(

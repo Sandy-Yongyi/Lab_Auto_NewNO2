@@ -14,9 +14,19 @@ from model.utils.MachineConfigUtil import MACHINE_CONFIG_FILE_BY_STRATEGY
 
 
 BASE_TYPES = ("in_rotate", "xn_side", "xn_updown")
+BASE_NAMES = ("内翻转", "侧面云雀", "顶底云雀")
 SIDES = ("left", "right")
+BaseTargets = tuple[tuple[int, int], tuple[int, int], tuple[int, int]]
 MAX_RAIL_Z = 5000
+DEFAULT_BASE_TIMEOUT_S = 180
+MAX_BASE_TIMEOUT_S = 86400
 _SIDE_TYPES = (*BASE_TYPES, "H2D_XYservo")
+
+
+def base_move_timeout(value: object) -> int:
+    if type(value) is not int or not 1 <= value <= MAX_BASE_TIMEOUT_S:
+        raise ValueError(f"每组底座到位超时须为 1～{MAX_BASE_TIMEOUT_S} 秒的整数")
+    return value
 
 
 def _axis_value(device: dict, axis: str, key: str) -> int:
@@ -85,14 +95,14 @@ def constrain_spray_strokes(config: dict) -> None:
                 device["max_limit_pos"][0] = gap
 
 
-def _base_settings(pairs, targets):
-    for devices, end in zip(zip(*pairs), rail_ends(pairs)):
-        yield from zip(devices, targets, remaining_z(targets, end))
+def _base_settings(pairs, targets: BaseTargets):
+    for devices, side_targets, end in zip(zip(*pairs), zip(*targets), rail_ends(pairs)):
+        yield from zip(devices, side_targets, remaining_z(side_targets, end))
 
 
-def base_settings_match(pairs, positions, targets) -> bool:
+def base_settings_match(pairs, positions, targets: BaseTargets | tuple[()]) -> bool:
     """原位确认也允许修正旧版行程，无需额外移动轴。"""
-    if not targets or positions != tuple((z, z) for z in targets):
+    if not targets or positions != targets:
         return False
     for device, target, stroke in _base_settings(pairs, targets):
         if device["safe_pos"][0] != target or device.get("_stored_z_stroke", device["max_limit_pos"][0]) != stroke:
@@ -100,19 +110,55 @@ def base_settings_match(pairs, positions, targets) -> bool:
     return True
 
 
-def normalize_targets(config: dict, targets) -> tuple[int, int, int]:
-    """输入及联动修正后的目标均须落在两侧的物理行程内。"""
-    if not isinstance(targets, (list, tuple)) or len(targets) != 3 or any(type(target) is not int for target in targets):
-        raise ValueError("请为三个底座分别输入整数 Z 轴目标位置")
-    normalized = (min(targets), min(targets[1:]), targets[2])
+def parse_target_values(config: dict, targets: object) -> BaseTargets:
+    """解析编辑中的目标，只检查格式和各轴行程。旧版三个整数表示左右相同。"""
+    if not isinstance(targets, (list, tuple)) or len(targets) != 3:
+        raise ValueError("请填写内翻转、侧面云雀、顶底云雀的 Z 轴目标位置")
+    if all(type(value) is int for value in targets):
+        targets = [(value, value) for value in targets]
+    if any(not isinstance(pair, (list, tuple)) or len(pair) != 2 or any(type(z) is not int for z in pair) for pair in targets):
+        raise ValueError("每组底座均需填写左右两个整数 Z 轴目标位置")
     pairs = base_pairs(config)
     ends = rail_ends(pairs)
-    for pair, requested, target in zip(pairs, targets, normalized):
-        for device, upper in zip(pair, ends):
+    for pair, requested in zip(pairs, targets):
+        for device, upper, target in zip(pair, ends, requested):
             lower = device["min_limit_pos"][0]
-            if not lower <= target <= requested <= upper:
-                raise ValueError(f"设备 {device['sn']} 的 Z 轴目标或联动调整值超出行程 {lower}～{upper} mm")
-    return normalized
+            if not lower <= target <= upper:
+                side = "左侧" if device["install_orietation"] == "left" else "右侧"
+                raise ValueError(f"{side}设备 {device['sn']} 的 Z 轴目标超出行程 {lower}～{upper} mm")
+    inner, middle, top = targets
+    return (inner[0], inner[1]), (middle[0], middle[1]), (top[0], top[1])
+
+
+def normalize_targets(config: dict, targets: object) -> BaseTargets:
+    """校验同侧相邻底座的最终顺序。任一侧不合规时整次拒绝，绝不改写输入值。"""
+    values = parse_target_values(config, targets)
+    for side, positions in zip(("左侧", "右侧"), zip(*values)):
+        for i, (front, rear) in enumerate(zip(positions, positions[1:])):
+            if front > rear:
+                raise ValueError(f"{side}目标 Z 不符合要求，{BASE_NAMES[i]} {front} mm 不能大于{BASE_NAMES[i + 1]} {rear} mm")
+    return values
+
+
+def validate_base_path(positions: tuple[tuple[int | None, int | None], ...], targets: BaseTargets) -> tuple[int, int, int]:
+    """目标已按同侧顺序校验。根据两侧相邻底座的实测位置选择共同的逐组运动顺序。"""
+    if len(positions) != 3 or any(len(pair) != 2 for pair in positions):
+        raise ValueError("等待左右底座位置反馈")
+    inner_first = top_first = ""
+    for index, side in enumerate(("左侧", "右侧")):
+        for group in (1, 2):
+            front, rear = positions[group - 1][index], positions[group][index]
+            if front is None or rear is None:
+                raise ValueError("等待左右底座位置反馈")
+            if front > rear:
+                raise ValueError(f"{side}底座顺序异常，请核对 Z 轴实际位置")
+            if targets[group][index] < front:
+                inner_first = side
+            if targets[group - 1][index] > rear:
+                top_first = side
+    if inner_first and top_first:
+        raise ValueError(f"{inner_first}需先移动内翻转，{top_first}需先移动顶底云雀，左右无法按同一顺序移动，请分次调整")
+    return (0, 1, 2) if inner_first else (2, 1, 0)
 
 
 def _validated_files(current: Path, config: dict) -> dict[Path, bytes]:

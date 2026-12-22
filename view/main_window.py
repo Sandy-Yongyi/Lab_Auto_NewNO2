@@ -112,8 +112,11 @@ class IndustrialMainWindow(QMainWindow):
         self._last_state = state
         self._set_alarm_text("\n".join(dict.fromkeys(state.alarms)))
         header = (("● 系统停止中", "#ffb351") if state.stopping else (f"● {state.chain_status}", "#2bd49d") if state.running else ("● 系统待机", MUTED))
-        if state.running and state.base.stage in ("moving", "completed"):
-            header = (state.base.message, "#2bd49d" if state.base.stage == "completed" else CYAN)
+        if state.running and state.base.finished:
+            outcome = "调整完成" if state.base.stage == "completed" else "调整中止"
+            header = (f"底座{outcome}，设备和链条已锁定。请安全停止后重启软件", "#ffb351")
+        elif state.running and state.base.stage in ("moving", "preparing"):
+            header = (state.base.message, CYAN)
         if header != self._last_header:
             self.system_status.setText(header[0])
             self.system_status.setStyleSheet(f"color: {header[1]};")

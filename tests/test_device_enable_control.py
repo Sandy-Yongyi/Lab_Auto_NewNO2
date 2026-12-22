@@ -21,11 +21,9 @@ class DeviceEnableTests(unittest.TestCase):
     def test_worker_interlock_and_command_frame(self):
         from control.PlcCommunicationProcess import PlcCommunicationProcess
         from model.motionplan.motionutil.DeviceEnableHelper import requested_operate
-        p = PlcCommunicationProcess.__new__(PlcCommunicationProcess)
-        p.device_enable_mask = 0
+        p = PlcCommunicationProcess(queue.Queue(), queue.Queue(), queue.Queue())
         p.plc_data = SimpleNamespace(Operate=0, Status=3)
         p._all_devices_at_safe = lambda: True
-        p.control_queue = queue.Queue()
         p.control_queue.put({'device_enable_mask': 126})
         p._update_enable_value()
         self.assertEqual(0, p.device_enable_mask)
@@ -44,9 +42,12 @@ class DeviceEnableTests(unittest.TestCase):
 
     def test_controller_rejects_offline_commands(self):
         from control.ControlCenter import ControlCenter
+        from control.PipelineRuntime import PipelineRuntime
         from model.telemetry.UiState import DeviceState
         sent = []
-        center = ControlCenter(SimpleNamespace(control_type=2), 'complete_workpiece', send_control=sent.append)
+        runtime = PipelineRuntime()
+        runtime.control_type = 2
+        center = ControlCenter(runtime, 'complete_workpiece', send_control=sent.append)
         with self.assertRaises(RuntimeError):
             center.set_device_enable_mask(127)
         center._state = center._replace_state(running=True, pc_auto_mode=True, all_devices_safe=True, devices=(DeviceState('PLC', True),))
@@ -71,7 +72,10 @@ class DeviceEnableTests(unittest.TestCase):
         page.apply_state(state)
         self.assertTrue(all(not b.isEnabled() for b in page.device_buttons))
         for index, button in enumerate(page.device_buttons):
-            self.assertIs(page.device_grid.itemAtPosition(index % 4 + 2, index // 4).widget(), button)
+            item = page.device_grid.itemAtPosition(index % 4 + 2, index // 4)
+            if item is None:
+                self.fail(f"Missing device button {index}")
+            self.assertIs(item.widget(), button)
             button.click()
         self.assertEqual([], sent)
         page.enable_button.click()

@@ -171,6 +171,20 @@ class IndustrialMainWindowTests(unittest.TestCase):
         window.base_control_page.stop_button.click()
         self.assertEqual(1, controller.stop_calls)
 
+    def test_restart_prompt_survives_navigation_after_a_base_move(self):
+        from model.telemetry.UiState import BaseState, UiState
+        from view.main_window import IndustrialMainWindow
+
+        window = IndustrialMainWindow(FakeController())
+        self.addCleanup(window.close)
+        for stage in ("completed", "failed"):
+            window.apply_state(UiState("frame_by_frame", running=True, base=BaseState(stage=stage)))
+            for index in (4, 1, 0):
+                window.navigation.setCurrentRow(index)
+                self.assertIn("重启软件", window.system_status.text())
+                self.assertIn("已锁定", window.system_status.text())
+                self.assertFalse(window.device_control_page.enable_button.isEnabled())
+
     def test_lidar_status_page_displays_counts_and_waiting_feedback(self):
         from PySide6.QtWidgets import QLabel
         from model.telemetry.UiState import LidarState, UiState

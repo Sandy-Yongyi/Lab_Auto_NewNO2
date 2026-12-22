@@ -208,9 +208,10 @@ class MotionXNSidePlanning:
     def _wait_missed_cabinet_clear(self, ctx, runtime_cfg, frame_queue):
         sn = int(ctx["machine_cfg"].get("sn", 0) or 0)
         next_mode = self._resolve_next_spray_mode(frame_queue)
-        next_runtime_cfg = self._resolve_mode_runtime_cfg(runtime_cfg, next_mode)
-        z_target = self._resolve_mode_z_target(ctx["machine_cfg"], next_runtime_cfg, next_mode)
-        target_ctx = {**ctx, "runtime_cfg": next_runtime_cfg}
+        next_machine_cfg, next_runtime_cfg = WorkpieceMotionHelper.queued_config(frame_queue, ctx["machine_cfg"], runtime_cfg, index=1)
+        next_runtime_cfg = self._resolve_mode_runtime_cfg(next_runtime_cfg, next_mode)
+        z_target = self._resolve_mode_z_target(next_machine_cfg, next_runtime_cfg, next_mode)
+        target_ctx = {**ctx, "machine_cfg": next_machine_cfg, "runtime_cfg": next_runtime_cfg}
         axis_cmds, safe_ready = self._build_safe_axes_for_z_target(target_ctx, z_target)
 
         if safe_ready and self._has_skipped_cabinet_rear_cleared(ctx):
@@ -233,7 +234,8 @@ class MotionXNSidePlanning:
         block = WorkpieceMotionHelper.peek_first_block([frame_queue[1]])
         if block is None or getattr(block, "is_empty", False) or not block.outside_data or self._resolve_spray_mode(block) != "flat":
             return None
-        machine_cfg, runtime_cfg = ctx["machine_cfg"], ctx["runtime_cfg"]
+        machine_cfg, runtime_cfg = WorkpieceMotionHelper.queued_config(frame_queue, ctx["machine_cfg"], ctx["runtime_cfg"], index=1)
+        runtime_cfg = self._resolve_mode_runtime_cfg(runtime_cfg, "flat")
         z_target = self._resolve_mode_z_target(machine_cfg, runtime_cfg, "flat")
         if z_target != self._get_mode_z_target(ctx) or not self._has_mode_z_target_arrived(ctx):
             return None

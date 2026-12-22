@@ -98,6 +98,7 @@ class PipelineRuntime:
         self._requested_device_enable_mask = 0
         self._manual_chain_requested = False
         self._base_requested = False
+        self._last_base_mode_id = 0
         self._enable_request_id = 0
         self._faults: deque[str] = deque(maxlen=10)
         self.filter = DataFilter()
@@ -150,6 +151,7 @@ class PipelineRuntime:
         self._requested_device_enable_mask = 0
         self._manual_chain_requested = False
         self._base_requested = False
+        self._last_base_mode_id = 0
         # 新进程只处理本次启动后的确认和使能请求。停机期间保存的参数已从 TOML 重读。
         self.control_queue = cast(FaultOnFullQueue, self.queue_limits.create("control", nonblocking=True))
         self.ui_status_queue = self.queue_limits.create("ui_status")
@@ -328,16 +330,14 @@ class PipelineRuntime:
             lidar_online, lidar_detail = False, "TXT 联调 · 不启用激光"
         plc_feedback = self._ui_feedback.get("plc", {})
         base = plc_feedback.get("base", BaseState())
-        snapshot["base"] = base if plc_online else replace(base, positions=(), ready_error="等待 PLC 连接")
+        snapshot["base"] = base if plc_online else replace(base, positions=(), speeds=(), ready_error="等待 PLC 连接")
         snapshot["chain_speed_mm_s"] = float(plc_feedback["chain_speed_mm_s"]) if plc_online and "chain_speed_mm_s" in plc_feedback else None
         snapshot["manual_chain_control"] = plc_feedback.get("manual_chain_control", 0) if plc_online else 0
         snapshot["manual_chain_set_speed"] = plc_feedback.get("manual_chain_set_speed", 25) if plc_online else 25
         snapshot["manual_chain_sent_speed"] = plc_feedback.get("manual_chain_sent_speed") if plc_online else None
         snapshot["chain_stopped"] = plc_feedback.get("chain_stopped") if plc_online else None
         snapshot["plc_connection_generation"] = plc_feedback.get("plc_generation") if plc_online else None
-        if not plc_online or base.finished:
-            self._requested_device_enable_mask = 0
-        snapshot["device_enable_mask"] = self._requested_device_enable_mask
+        snapshot["device_enable_mask"] = self._device_mask(plc_online, plc_feedback, base)
         feedback_task = plc_feedback.get("task")
         snapshot["task"] = feedback_task if plc_online and isinstance(feedback_task, TaskState) else TaskState(stage="等待 PLC 任务反馈" if self.running else "待机")
         if plc_online:
@@ -362,6 +362,15 @@ class PipelineRuntime:
         )
         snapshot["alarms"] = self._device_alarms(plc_online, plc_feedback, snapshot["all_devices_safe"], servo_ready)
         return snapshot
+
+    def _device_mask(self, online: bool, feedback: dict, base: BaseState) -> int:
+        if not online or base.finished:
+            self._requested_device_enable_mask = 0
+        elif base.adjusting or base.mode_request_id != self._last_base_mode_id:
+            # 底座模式由 PLC 进程一次接管和释放全部设备，界面以该进程的确认值为准。
+            self._requested_device_enable_mask = int(feedback.get("device_enable_mask", 0))
+            self._last_base_mode_id = base.mode_request_id
+        return self._requested_device_enable_mask
 
     def _lidars_with_samples(self, samples, now) -> tuple[LidarState, ...]:
         rows = []
@@ -422,7 +431,7 @@ class PipelineRuntime:
             raise RuntimeError("PLC 命令队列已满，请等待 PLC 处理后重试") from None
         if command.get("manual_chain_action") == "open":
             self._manual_chain_requested = True
-        if "base_targets" in command:
+        if "base_targets" in command or command.get("base_adjustment") is True:
             self._base_requested = True
         if is_enable_request:
             self._enable_request_id += 1

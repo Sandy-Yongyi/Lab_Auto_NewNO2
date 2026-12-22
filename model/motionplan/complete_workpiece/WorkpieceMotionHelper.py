@@ -26,6 +26,14 @@ class WorkpieceMotionHelper:
         return first
 
     @staticmethod
+    def queued_config(frame_queue, machine_cfg, runtime_cfg, index=0):
+        """按工件使用入队参数。空队列、未携带参数的旧数据沿用传入配置。"""
+        item = frame_queue[index] if frame_queue and len(frame_queue) > index else None
+        if not isinstance(item, dict) or item.get("data") is None:
+            return machine_cfg, runtime_cfg
+        return item.get("machine_cfg", machine_cfg), item.get("runtime_cfg", runtime_cfg)
+
+    @staticmethod
     def build_block_context(machine_cfg, runtime_cfg, plc_data, block):
         return {
             "machine_cfg": machine_cfg,
