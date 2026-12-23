@@ -489,6 +489,12 @@ class DeviceControlPage(QWidget):
             return False, "仅保留总使能，自动规划已暂停"
         if self.enable_button.isChecked():
             can_close = self._state.all_devices_safe and not any(b.isChecked() for b in self.device_buttons)
+            if not self._state.all_devices_safe and self._state.unsafe_device_axes:
+                devices = []
+                for sn, axes in self._state.unsafe_device_axes:
+                    name = self.DEVICE_NAMES[sn] if 0 <= sn < len(self.DEVICE_NAMES) else f"SN {sn}"
+                    devices.append(f"{name} {'、'.join(axis.upper() for axis in axes)} 轴")
+                return False, f"{'；'.join(devices)}未回安全位，无法关闭使能"
             return can_close, "设备已全部关闭并安全回位，可关闭使能" if can_close else "设备未全部关闭并安全回位，无法关闭使能"
         return (True, "自动模式可开启使能") if self._state.pc_auto_mode else (False, "点动模式无法使能")
 

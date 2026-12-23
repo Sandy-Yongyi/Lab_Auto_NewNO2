@@ -163,7 +163,7 @@ class ControlCenter:
         data = self._runtime.poll() or {}
         allowed = {"chain_position", "chain_status", "chain_speed", "chain_speed_mm_s", "device_enable_mask", "pc_auto_mode", "all_devices_safe",
                    "points", "boxes", "devices", "task", "alarms", "lidars", "manual_chain_control", "chain_stopped", "plc_connection_generation",
-                   "manual_chain_set_speed", "manual_chain_sent_speed", "base", "mode_request_id",
+                   "manual_chain_set_speed", "manual_chain_sent_speed", "base", "mode_request_id", "unsafe_device_axes",
                    "cleaning_mode", "cleaning_returning", "cleaning_return_complete", "cleaning_error"}
         changes = {key: value for key, value in data.items() if key in allowed}
         if "updated" in data:

@@ -129,9 +129,12 @@ class UiTelemetryTests(unittest.TestCase):
         process.plc_data = SimpleNamespace(Status=3)
 
         def alarms(*, safe):
-            with patch.object(PlcCommunicationProcess, "_all_devices_at_safe", return_value=safe):
+            unsafe_device_axes = () if safe else ((2, ("r2",)),)
+            with patch.object(PlcCommunicationProcess, "_unsafe_device_axes", return_value=unsafe_device_axes):
                 process._publish_ui_status(connected=True, force=True)
-            return runtime.poll()["alarms"]
+            snapshot = runtime.poll()
+            self.assertEqual(unsafe_device_axes, snapshot["unsafe_device_axes"])
+            return snapshot["alarms"]
 
         self.assertEqual((), alarms(safe=True))
         process._update_lidar_status(1)

@@ -590,6 +590,7 @@ class PlcCommunicationProcess(multiprocessing.Process):
         base_fields = {}
         if base is not None:
             base_fields["base"] = base.snapshot(self) if connected and hasattr(data, "AxisList") else base.state
+        unsafe_device_axes = PlcCommunicationProcess._unsafe_device_axes(self) if connected else None
         publisher.publish(
             **base_fields,
             force=force, connected=connected and not self.simulation_mode,
@@ -609,7 +610,8 @@ class PlcCommunicationProcess(multiprocessing.Process):
             cleaning_return_complete=getattr(self, "cleaning_return_complete", False),
             mode_request_id=getattr(self, "mode_request_id", 0),
             cleaning_error=self._cleaning_error() if connected and getattr(self, "pc_auto_mode", False) else "",
-            all_devices_safe=PlcCommunicationProcess._all_devices_at_safe(self) if connected else False,
+            all_devices_safe=unsafe_device_axes == (),
+            unsafe_device_axes=unsafe_device_axes or (),
             lidar_status=getattr(self, "lidar_status", 0),
             lidar_fault_return_pending=getattr(self, "lidar_fault_return_pending", False),
             lidar_recovered=getattr(self, "lidar_recovered", False),
@@ -1565,16 +1567,26 @@ class PlcCommunicationProcess(multiprocessing.Process):
         return frame
 
     def _all_devices_at_safe(self) -> bool:
+        return self._unsafe_device_axes() == ()
+
+    def _unsafe_device_axes(self) -> tuple[tuple[int, tuple[str, ...]], ...] | None:
         planner = (getattr(self, "continuous_bidirectional_planner", None) if getattr(self, "strategy_name", "") == "continuous_bidirectional" else
                    getattr(self, "complete_workpiece_planner", None) if getattr(self, "strategy_name", "") == "complete_workpiece" else
                    getattr(self, "frame_by_frame_motion_planner", None))
         target = getattr(planner, "motion_to_target", None)
         if target is None or not getattr(self, "machine_config", {}):
-            return False
+            return None
+        unsafe = []
         try:
-            return all(target._check_device_axes_arrived(config, self.plc_data) for config in self.machine_config.values())
+            for sn, config in self.machine_config.items():
+                axes = target.device_axes_outside_safe_position(config, self.plc_data)
+                if axes is None:
+                    return None
+                if axes:
+                    unsafe.append((int(sn), axes))
         except (KeyError, ValueError, TypeError, AttributeError, IndexError):
-            return False
+            return None
+        return tuple(sorted(unsafe))
 
     def after_spray_complete(self, direction: str, sn: int):
         """喷涂完成后删除当前工件，并同步维护 complete_workpiece 的位置跟踪标记。"""

@@ -16,7 +16,7 @@ spray_pos_tolerance = 20
 base_move_timeout_s = 180
 
 # R 轴工作角度、回安全位的到位公差，单位度
-r_tolerance = 1
+r_tolerance = 10
 
 # X 轴提前定位的安全距离，按帧和完整工件模式共用，单位 mm
 x_pre_distance = 100

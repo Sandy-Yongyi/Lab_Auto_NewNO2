@@ -118,6 +118,7 @@ class UiState:
     chain_stopped: bool | None = None
     plc_connection_generation: int | None = None
     base: BaseState = BaseState()
+    unsafe_device_axes: tuple[tuple[int, tuple[str, ...]], ...] = ()
 
     @property
     def chain_stop_confirmed(self) -> bool:

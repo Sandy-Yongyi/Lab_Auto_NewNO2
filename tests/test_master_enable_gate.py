@@ -40,6 +40,12 @@ class MasterEnableGateTests(unittest.TestCase):
         self.assertEqual(1, sent[-1])
         self.assertFalse(page.enable_button.isEnabled())
         self.assertEqual("设备未全部关闭并安全回位，无法关闭使能", page.enable_hint.text())
+        enabled = replace(state, pc_auto_mode=True, device_enable_mask=1)
+        page.apply_state(replace(enabled, unsafe_device_axes=((2, ("r2",)), (6, ("x1", "r2")))))
+        self.assertFalse(page.enable_button.isEnabled())
+        self.assertEqual("左侧顶底云雀 R2 轴；右侧顶底云雀 X1、R2 轴未回安全位，无法关闭使能", page.enable_hint.text())
+        page.apply_state(replace(enabled, unsafe_device_axes=((6, ("r2",)),)))
+        self.assertEqual("右侧顶底云雀 R2 轴未回安全位，无法关闭使能", page.enable_hint.text())
         page.apply_state(replace(state, pc_auto_mode=True, device_enable_mask=1, all_devices_safe=True))
         self.assertTrue(page.enable_button.isEnabled())
         page.enable_button.click()
@@ -79,8 +85,11 @@ class MasterEnableGateTests(unittest.TestCase):
         p.machine_config = {"2": dict(type="H2D_XYservo", install_orietation="left", axis_type=["y", "x"], safe_pos=[0, 0])}
         self.assertTrue(p._all_devices_at_safe())
         p.plc_data.AxisList[37].Pos = 100
+        p.plc_data.AxisList[38].Pos = 200
+        self.assertEqual(((2, ("y", "x")),), p._unsafe_device_axes())
         self.assertFalse(p._all_devices_at_safe())
         p.plc_data.AxisList[37].Pos = 0
+        p.plc_data.AxisList[38].Pos = 0
         p.machine_config["2"]["type"] = "unknown"
         self.assertFalse(p._all_devices_at_safe())
 

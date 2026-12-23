@@ -357,6 +357,7 @@ class PipelineRuntime:
         snapshot["cleaning_error"] = plc_feedback.get("cleaning_error", "等待清理条件反馈") if plc_online else ""
         snapshot["mode_request_id"] = plc_feedback.get("mode_request_id", 0) if plc_online else 0
         snapshot["all_devices_safe"] = bool(plc_online and plc_feedback.get("all_devices_safe", False))
+        snapshot["unsafe_device_axes"] = plc_feedback.get("unsafe_device_axes", ()) if plc_online else ()
         servo_ready = plc_status is not None and bool(int(plc_status) & 1)
         servo_detail = "伺服状态待反馈" if plc_online else "等待 PLC"
         if plc_status is not None:

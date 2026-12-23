@@ -235,19 +235,23 @@ class MotionToTarget:
 
     def _check_device_axes_arrived(self, machine_cfg, plc_data, *, prefix: str = ""):
         """按各轴公差检查安全位。可单独检查回位流程中先行的 X 或 Y 轴。"""
+        return self.device_axes_outside_safe_position(machine_cfg, plc_data, prefix=prefix) == ()
+
+    def device_axes_outside_safe_position(self, machine_cfg, plc_data, *, prefix: str = "") -> tuple[str, ...] | None:
         machine_type = machine_cfg.get("type", "")
         orientation = machine_cfg.get("install_orietation", "left")
         axis_type_list = [name for name in machine_cfg.get("axis_type", []) if name.startswith(prefix)]
         axis_map = get_axis_map(machine_type, orientation)
         if not axis_type_list or any(name not in axis_map for name in axis_type_list):
-            return False
+            return None
+        outside = []
         for axis_name in axis_type_list:
             cur_pos = read_axis_position(plc_data, axis_map[axis_name])
             min_limit, max_limit = get_axis_position_limits(machine_cfg, axis_name)
             target_pos = MotionUtil.clamp_position(self._get_axis_safe_pos(machine_cfg, axis_name), min_limit, max_limit)
             if not self.is_axis_at_target(axis_name, cur_pos, target_pos):
-                return False
-        return True
+                outside.append(axis_name)
+        return tuple(outside)
 
     def _get_axis_safe_pos(self, machine_cfg, axis_name):
         return get_axis_safe_pos(machine_cfg, axis_name, default=0)
