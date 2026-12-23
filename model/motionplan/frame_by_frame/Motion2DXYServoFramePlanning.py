@@ -27,7 +27,7 @@ class Motion2DXYServoFramePlanning:
         self.z_threshold = int(read_data_cfg.get("z_threshold", 10))
         self.tolerance = int(spray_cfg.get("spray_pos_tolerance", 10))
         self.frame_helper = FrameSearchHelper(self.z_threshold)
-        self.motion_to_target = motion_to_target if motion_to_target is not None else MotionToTarget()
+        self.motion_to_target = motion_to_target if motion_to_target is not None else MotionToTarget(spray_cfg=spray_cfg)
         self._toward_max: dict[int, bool] = {}
         self._errors: dict[int, str] = {}
 

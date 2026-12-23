@@ -98,7 +98,9 @@ class PipelineRuntime:
         self._requested_device_enable_mask = 0
         self._manual_chain_requested = False
         self._base_requested = False
+        self._auto_requested = False
         self._last_base_mode_id = 0
+        self._last_mode_id = 0
         self._enable_request_id = 0
         self._faults: deque[str] = deque(maxlen=10)
         self.filter = DataFilter()
@@ -151,7 +153,9 @@ class PipelineRuntime:
         self._requested_device_enable_mask = 0
         self._manual_chain_requested = False
         self._base_requested = False
+        self._auto_requested = False
         self._last_base_mode_id = 0
+        self._last_mode_id = 0
         # 新进程只处理本次启动后的确认和使能请求。停机期间保存的参数已从 TOML 重读。
         self.control_queue = cast(FaultOnFullQueue, self.queue_limits.create("control", nonblocking=True))
         self.ui_status_queue = self.queue_limits.create("ui_status")
@@ -254,10 +258,10 @@ class PipelineRuntime:
             self.save_service.stop_event.set()
         errors = []
         plc = self.plc_handler
-        if (self._manual_chain_requested or self._base_requested) and plc is not None and plc.is_alive():
+        if (self._manual_chain_requested or self._base_requested or self._auto_requested) and plc is not None and plc.is_alive():
             plc.manual_chain_shutdown.set()
             if not plc.manual_chain_stop_sent.wait(timeout=3):
-                errors.append("软件停止前未能确认底座和链条停止命令已发送" if self._base_requested else "软件停止前未能确认链条停止命令已发送")
+                errors.append("软件停止前未能确认设备和链条停止命令已发送")
         errors.extend(stop_pipeline(
             list(self.processes), self.lidar_acquisition, self.save_service,
             int(self.read_data_config.get("point_cloud_acquisition_stop_timeout_s", 15)),
@@ -346,15 +350,17 @@ class PipelineRuntime:
                 motion = plc_feedback.get("motion", "stopped")
                 snapshot["chain_status"] = {"moving_forward": "链条前进", "moving_reverse": "链条后退", "stopped": "链条停止"}.get(motion, "运行中")
         plc_status = plc_feedback.get("plc_status") if plc_online else None
-        snapshot["pc_auto_mode"] = bool(int(plc_status) & 2) if plc_status is not None else None
+        snapshot["pc_auto_mode"] = plc_online and plc_feedback.get("pc_auto_mode") is True
+        snapshot["cleaning_mode"] = plc_online and plc_feedback.get("cleaning_mode") is True
+        snapshot["cleaning_returning"] = snapshot["cleaning_mode"] and plc_feedback.get("cleaning_returning") is True
+        snapshot["cleaning_return_complete"] = plc_online and not snapshot["cleaning_mode"] and plc_feedback.get("cleaning_return_complete") is True
+        snapshot["cleaning_error"] = plc_feedback.get("cleaning_error", "等待清理条件反馈") if plc_online else ""
+        snapshot["mode_request_id"] = plc_feedback.get("mode_request_id", 0) if plc_online else 0
         snapshot["all_devices_safe"] = bool(plc_online and plc_feedback.get("all_devices_safe", False))
         servo_ready = plc_status is not None and bool(int(plc_status) & 1)
         servo_detail = "伺服状态待反馈" if plc_online else "等待 PLC"
         if plc_status is not None:
-            servo_detail = "" if servo_ready else "异常"
-            if self.strategy_name != "continuous_bidirectional":
-                mode = "PC自动模式" if int(plc_status) & 2 else "PLC点动模式"
-                servo_detail = f"{servo_detail} · {mode}" if servo_detail else mode
+            servo_detail = "正常" if servo_ready else "异常"
         snapshot["devices"] = (
             DeviceState("PLC", plc_online, plc_detail),
             DeviceState("激光", lidar_online, lidar_detail),
@@ -364,12 +370,16 @@ class PipelineRuntime:
         return snapshot
 
     def _device_mask(self, online: bool, feedback: dict, base: BaseState) -> int:
-        if not online or base.finished:
+        if not online or base.finished or feedback.get("pc_auto_mode") is False:
             self._requested_device_enable_mask = 0
-        elif base.adjusting or base.mode_request_id != self._last_base_mode_id:
-            # 底座模式由 PLC 进程一次接管和释放全部设备，界面以该进程的确认值为准。
+            self._last_mode_id = -1
+        elif base.adjusting or feedback.get("cleaning_mode") or base.mode_request_id != self._last_base_mode_id or feedback.get("mode_request_id", 0) != self._last_mode_id:
+            # 清理和底座接管会清空单机选择，以控制进程确认的掩码为准。
             self._requested_device_enable_mask = int(feedback.get("device_enable_mask", 0))
+            if base.adjusting or feedback.get("cleaning_mode"):
+                self._requested_device_enable_mask &= 1
             self._last_base_mode_id = base.mode_request_id
+            self._last_mode_id = feedback.get("mode_request_id", 0)
         return self._requested_device_enable_mask
 
     def _lidars_with_samples(self, samples, now) -> tuple[LidarState, ...]:
@@ -431,6 +441,8 @@ class PipelineRuntime:
             raise RuntimeError("PLC 命令队列已满，请等待 PLC 处理后重试") from None
         if command.get("manual_chain_action") == "open":
             self._manual_chain_requested = True
+        if command.get("pc_auto_mode") is True:
+            self._auto_requested = True
         if "base_targets" in command or command.get("base_adjustment") is True:
             self._base_requested = True
         if is_enable_request:

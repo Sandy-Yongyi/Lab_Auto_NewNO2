@@ -20,9 +20,11 @@ class DeviceEnableTests(unittest.TestCase):
 
     def test_worker_interlock_and_command_frame(self):
         from control.PlcCommunicationProcess import PlcCommunicationProcess
-        from model.motionplan.motionutil.DeviceEnableHelper import requested_operate
+        from model.motionplan.motionutil.DeviceEnableHelper import AUTO_MODE_BIT, requested_operate
         p = PlcCommunicationProcess(queue.Queue(), queue.Queue(), queue.Queue())
-        p.plc_data = SimpleNamespace(Operate=0, Status=3)
+        p.plc_data = SimpleNamespace(Operate=-1, Status=1)
+        self.assertEqual(0, requested_operate(p))
+        p.pc_auto_mode = True
         p._all_devices_at_safe = lambda: True
         p.control_queue.put({'device_enable_mask': 126})
         p._update_enable_value()
@@ -30,15 +32,15 @@ class DeviceEnableTests(unittest.TestCase):
         p.control_queue.put({'device_enable_mask': 511})
         p._update_enable_value()
         self.assertEqual(511, p.device_enable_mask)
-        self.assertEqual(511, requested_operate(p))
+        self.assertEqual(AUTO_MODE_BIT | 511, requested_operate(p))
         p.control_queue.put({'device_enable_mask': 0})
         p._update_enable_value()
-        self.assertEqual(511, requested_operate(p))
+        self.assertEqual(AUTO_MODE_BIT | 511, requested_operate(p))
         p.control_queue.put({'device_enable_mask': 1})
         p._update_enable_value()
         p.control_queue.put({'device_enable_mask': 0})
         p._update_enable_value()
-        self.assertEqual(0, requested_operate(p))
+        self.assertEqual(AUTO_MODE_BIT, requested_operate(p))
 
     def test_controller_rejects_offline_commands(self):
         from control.ControlCenter import ControlCenter
@@ -50,11 +52,11 @@ class DeviceEnableTests(unittest.TestCase):
         center = ControlCenter(runtime, 'complete_workpiece', send_control=sent.append)
         with self.assertRaises(RuntimeError):
             center.set_device_enable_mask(127)
-        center._state = center._replace_state(running=True, pc_auto_mode=True, all_devices_safe=True, devices=(DeviceState('PLC', True),))
+        center._state = center._replace_state(running=True, pc_auto_mode=True, all_devices_safe=True, devices=(DeviceState('PLC', True),), plc_connection_generation=5)
         center.set_device_enable_mask(126)
-        self.assertEqual([{'device_enable_mask': 0}], sent)
+        self.assertEqual([{'device_enable_mask': 0, 'plc_generation': 5}], sent)
         center.set_device_enable_mask(3)
-        self.assertEqual({'device_enable_mask': 3}, sent[-1])
+        self.assertEqual({'device_enable_mask': 3, 'plc_generation': 5}, sent[-1])
 
     def test_speed_uses_live_chain_feedback_and_page_interlock(self):
         from PySide6.QtWidgets import QApplication

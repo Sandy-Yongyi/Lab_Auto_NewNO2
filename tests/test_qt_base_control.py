@@ -401,6 +401,22 @@ class BaseControlPageTests(unittest.TestCase):
         self.assertIn("右侧需先移动顶底云雀", self.page.status.text())
         self.controller.move_bases.assert_not_called()
 
+    def test_unchanged_settings_use_the_reported_position_tolerance(self):
+        self._write_config(start=100)
+        positions = ((95, 100), (100, 101), (102, 105))
+        self._feedback(positions=positions, position_tolerance=5)
+        self.assertEqual("底座已在目标公差内，配置一致，无需调整", self.page.status.text())
+        self.assertFalse(self.page.confirm_button.isEnabled())
+        self._feedback(positions=positions, position_tolerance=4.5)
+        self.assertTrue(self.page.confirm_button.isEnabled())
+        self._feedback(positions=(*positions[:2], (102, None)), position_tolerance=5)
+        self.assertIn("等待左右底座位置反馈", self.page.status.text())
+        self.assertFalse(self.page.confirm_button.isEnabled())
+        self._feedback(positions=positions, position_tolerance=5)
+        self.page.inputs[2].setText("101")
+        self.assertTrue(self.page.confirm_button.isEnabled())
+        self.controller.move_bases.assert_not_called()
+
     def test_invalid_targets_interlocks_and_lost_feedback_block_submission(self):
         page = self.page
         self._feedback()

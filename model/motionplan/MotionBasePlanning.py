@@ -3,76 +3,38 @@
 import time
 from dataclasses import replace
 
-from model.MovingFrameData import AXIS_LIST_COUNT, AxisData, SendMovingFrameData
+from model.MovingFrameData import AxisData, SendMovingFrameData
 from model.motionplan.BasePositionConfig import BASE_NAMES, BASE_TYPES, DEFAULT_BASE_TIMEOUT_S, SIDES, base_move_timeout, base_pairs, base_settings_match
 from model.motionplan.BasePositionConfig import normalize_targets, rail_ends, save_base_positions, validate_base_files, validate_base_path
-from model.motionplan.continuous_bidirectional.ContinuousLidarScan import ContinuousLidarScan
-from model.motionplan.motionutil.DeviceEnableHelper import DEVICE_ENABLE_MASK
-from model.motionplan.motionutil.MachineAxisMap import INT16_MAX, INT16_MIN, get_axis_map, get_axis_safe_pos, get_axis_speed_limit
-from model.motionplan.motionutil.MotionCleaningPlanning import MotionCleaningPlanning
+from model.motionplan.motionutil.MachineAxisMap import get_axis_map
+from model.motionplan.motionutil.MotionCleaningPlanning import axis_feedback, hold_axes, position_x_axes, spray_position_tolerance, stopped_at_target, x_axes
+from model.motionplan.motionutil.MotionCleaningPlanning import workpiece_queue_occupied
 from model.telemetry.UiState import BaseState
 from model.utils.LoggerUtil import logger
 
 
 Z_INDICES = tuple(tuple(get_axis_map(kind, side)["z"] for side in SIDES) for kind in BASE_TYPES)
-BASE_ENABLE_MASK = DEVICE_ENABLE_MASK
-MIN_FRAME_QUEUE_SIZE = 1500
+BASE_ENABLE_MASK = 1
 Z_SETTLE_FRAMES = 3
-INTERLOCK_ERRORS = (ValueError, KeyError, IndexError, TypeError, AttributeError, OSError)
-
-
-def _feedback(axes, index, field="Pos") -> int | None:
-    value = getattr(axes[index], field, None) if index < len(axes) else None
-    return value if type(value) is int and INT16_MIN <= value <= INT16_MAX else None
+INTERLOCK_ERRORS = (ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError, OSError)
 
 
 def _z_feedback(axes, field="Pos"):
-    return tuple((_feedback(axes, left, field), _feedback(axes, right, field)) for left, right in Z_INDICES)
+    return tuple((axis_feedback(axes, left, field), axis_feedback(axes, right, field)) for left, right in Z_INDICES)
 
 
-def _queue_occupied(proc) -> bool:
-    """复用生产队列的工件状态，不触发采集或推进 FIFO。"""
-    manager = proc.frame_queue_manager
-    if not manager or not manager.active_directions:
-        return True
-    check = MotionCleaningPlanning()
-    if proc.strategy_name == "frame_by_frame":
-        if any(len(manager.frame_stack.get(direction, ())) < MIN_FRAME_QUEUE_SIZE for direction in manager.active_directions):
-            return True
-        return check.has_any_frame_data(manager)
-    if proc.strategy_name == "complete_workpiece":
-        return any(not manager.queues.get(direction) for direction in manager.active_directions) or check.has_any_workpiece(manager)
-    scan = proc.continuous_scan
-    stationary = scan.stage == "waiting" or (scan.stage == "fault" and scan.error == ContinuousLidarScan.NO_AXES_ERROR)
-    if not stationary or proc.continuous_scan_pending:
-        return True
-    return any(len(manager.frame_stack.get(d, ())) != 3 for d in manager.active_directions) or check.has_any_continuous_workpiece(manager)
-
-
-def _x_axes(proc):
-    for cfg in proc.machine_config.values():
-        for name, index in get_axis_map(cfg["type"], cfg["install_orietation"]).items():
-            if name.startswith("x"):
-                yield cfg, name, index, get_axis_safe_pos(cfg, name)
-
-
-def _check_axes(proc, positions, active_group, *, preparing=False):
+def _check_axes(proc, positions, active_group, *, x_tolerance: float | None):
     axes = proc.plc_data.AxisList
-    if len(axes) != AXIS_LIST_COUNT or any(_feedback(axes, index) is None for index in range(AXIS_LIST_COUNT)):
-        raise ValueError("PLC 轴位置反馈不完整")
     pairs = base_pairs(proc.machine_config)
-    for cfg, name, index, safe in _x_axes(proc):
-        speed = _feedback(axes, index, "Speed")
-        if speed is None:
-            raise ValueError(f"设备 {cfg['sn']} 的 {name.upper()} 轴速度反馈不完整")
-        if not preparing and (axes[index].Pos != safe or speed != 0):
+    for cfg, name, index, safe, _ in x_axes(proc):
+        if x_tolerance is not None and not stopped_at_target(axes[index], safe, x_tolerance):
             raise ValueError(f"设备 {cfg['sn']} 的 {name.upper()} 轴未停在安全位置")
     ends = rail_ends(pairs)
     for group, pair in enumerate(pairs):
         for device, position, index, end in zip(pair, positions[group], Z_INDICES[group], ends):
             if not device["min_limit_pos"][0] <= position <= end:
                 raise ValueError(f"设备 {device['sn']} 的 Z 轴反馈超出物理行程")
-            if _feedback(axes, index, "Speed") is None:
+            if axis_feedback(axes, index, "Speed") is None:
                 raise ValueError(f"设备 {device['sn']} 的 Z 轴速度反馈不完整")
             if group != active_group and axes[index].Speed != 0:
                 raise ValueError(f"设备 {device['sn']} 的 Z 轴尚未停止")
@@ -84,13 +46,13 @@ def _check_axes(proc, positions, active_group, *, preparing=False):
 def _check_environment(proc, occupied: bool):
     if not proc.plc_connected or proc.simulation_mode or proc.manual_chain_shutdown.is_set():
         raise ValueError("请启动软件并连接 PLC")
-    if proc.plc_data.Status & 3 != 3:
-        raise ValueError("请确认伺服正常且 PLC 处于 PC 自动模式")
+    if not proc.plc_data.Status & 1 or not proc.pc_auto_mode:
+        raise ValueError("请确认伺服正常且已切换到自动模式")
     if not proc.device_enable_mask & 1:
         raise ValueError("请在设备控制中开启设备总使能")
-    if proc.plc_data.Operate & MotionCleaningPlanning.CLEAN_MODE_BIT:
+    if proc.cleaning_mode:
         raise ValueError("请先关闭清理模式")
-    if proc.manual_chain_control & 2 or not proc._manual_chain_is_stopped():
+    if not proc.chain_stop_confirmed():
         raise ValueError("请先停止链条，等待停止反馈")
     if proc.lidar_status != 0 or proc.lidar_fault_return_pending or proc.lidar_recovery_required or proc.raw_data_timeout_active or proc.realtime_queue_fault:
         raise ValueError("激光采集异常或正在恢复，请检查采集状态")
@@ -100,13 +62,6 @@ def _check_environment(proc, occupied: bool):
         if proc.strategy_name == "frame_by_frame":
             raise ValueError("请检查各方向的 1500 帧队列，队列不完整或仍有工件")
         raise ValueError("请检查各方向工件队列和工位，队列不完整、仍有工件或扫描未结束")
-
-
-def _check_interlocks(proc, positions, occupied: bool, active_group, *, preparing=False):
-    _check_environment(proc, occupied)
-    if proc.device_enable_mask != BASE_ENABLE_MASK:
-        raise ValueError("底座调整需要左右八台设备全部使能")
-    _check_axes(proc, positions, active_group, preparing=preparing)
 
 
 def _validate_freshness(proc, message):
@@ -123,7 +78,6 @@ class MotionBasePlanning:
         self._active_group = 2
         self._deadline = 0.0
         self._move_timeout_s = DEFAULT_BASE_TIMEOUT_S
-        self._z_tolerance = 0.0
         self._held: list[tuple[int, int]] = []
         self._settling: dict[int, tuple[int, int]] = {}
         self._sent_speeds = ()
@@ -155,38 +109,29 @@ class MotionBasePlanning:
             return
         try:
             _validate_freshness(proc, message)
-            _check_environment(proc, _queue_occupied(proc))
-            _check_axes(proc, _z_feedback(proc.plc_data.AxisList), None, preparing=True)
+            _check_environment(proc, workpiece_queue_occupied(proc))
+            _check_axes(proc, _z_feedback(proc.plc_data.AxisList), None, x_tolerance=None)
             self._move_timeout_s = base_move_timeout(proc.runtime_spray_config.get("base_move_timeout_s", DEFAULT_BASE_TIMEOUT_S))
-            tolerance = proc.runtime_spray_config.get("spray_pos_tolerance", 0)
-            if type(tolerance) not in (int, float) or not 0 <= tolerance <= INT16_MAX:
-                raise ValueError("spray_pos_tolerance 定位公差无效")
-            self._z_tolerance = tolerance
+            tolerance = spray_position_tolerance(proc)
         except INTERLOCK_ERRORS as exc:
             self.state = replace(self.state, message=f"未开启设备底座调整，{exc}")
             return
         self._hold_exit = False
         self._deadline = time.monotonic() + self._move_timeout_s
         proc.device_enable_mask = BASE_ENABLE_MASK
-        self.state = BaseState(request_id=self.state.request_id, mode_request_id=request_id, adjusting=True, stage="preparing", message="正在将全部 X 轴收回安全位置")
+        self.state = BaseState(request_id=self.state.request_id, mode_request_id=request_id, adjusting=True, stage="preparing", position_tolerance=tolerance,
+                               message="正在将全部 X 轴收回安全位置")
+
+    def _check_interlocks(self, proc, positions, occupied: bool, active_group, *, preparing=False):
+        _check_environment(proc, occupied)
+        if proc.device_enable_mask != BASE_ENABLE_MASK:
+            raise ValueError("底座调整期间只允许开启总使能")
+        _check_axes(proc, positions, active_group, x_tolerance=None if preparing else self.state.position_tolerance)
 
     def _prepare_x(self, proc, frame):
         if time.monotonic() > self._deadline:
             raise ValueError(f"X 轴回安全位置超时（{self._move_timeout_s} 秒）")
-        axes = proc.plc_data.AxisList
-        stopped = True
-        for cfg, name, index, safe in _x_axes(proc):
-            axis = axes[index]
-            if axis.Pos != safe:
-                runtime = proc.runtime_machine_config.get(cfg["sn"], {})
-                speed = runtime.get("x_pos_speed", cfg.get("x_pos_speed"))
-                limit = get_axis_speed_limit(cfg, name, 0)
-                if type(speed) is not int or speed <= 0 or not 0 < limit <= INT16_MAX:
-                    raise ValueError(f"设备 {cfg['sn']} 的 X 轴定位速度或速度上限无效")
-                frame.AxisList[index] = AxisData(Pos=safe, Speed=min(speed, limit))
-            if axis.Pos != safe or axis.Speed != 0:
-                stopped = False
-        if stopped:
+        if position_x_axes(proc, frame, extend=False, tolerance=self.state.position_tolerance):
             self.state = replace(self.state, stage="ready", message="全部 X 轴已停在安全位置，请在底座控制中确认目标 Z")
 
     def request(self, message: dict[str, object]) -> None:
@@ -200,7 +145,7 @@ class MotionBasePlanning:
             error = self.state.message
         elif self.state.adjusting and not self.state.locked:
             try:
-                _check_interlocks(proc, positions, _queue_occupied(proc), None)
+                self._check_interlocks(proc, positions, workpiece_queue_occupied(proc), None)
             except INTERLOCK_ERRORS as exc:
                 error = str(exc) or "等待完整联锁反馈"
         return replace(self.state, positions=positions, speeds=self._sent_speeds, ready_error=error)
@@ -225,12 +170,13 @@ class MotionBasePlanning:
         _validate_freshness(proc, message)
         targets = normalize_targets(proc.machine_config, message.get("base_targets"))
         pairs = base_pairs(proc.machine_config)
-        if base_settings_match(pairs, positions, targets):
-            raise ValueError("目标与当前底座及配置一致，无需调整")
+        if base_settings_match(pairs, positions, targets, tolerance=self.state.position_tolerance):
+            raise ValueError("底座已在目标公差内，配置一致，无需调整")
         order = validate_base_path(positions, targets)
         validate_base_files(proc.machine_config_path, proc.machine_config)
         self._held = list(positions)
         self.state = replace(self.state, stage="moving", targets=targets)
+        # 只有目标完全没变时才直接修正配置。新下发的短行程仍需确认 PLC 响应。
         if positions == targets:
             self._finish(proc, positions)
             return
@@ -250,10 +196,10 @@ class MotionBasePlanning:
         group = self._active_group
         target = self.state.targets[group][side]
         start = self._held[group][side]
-        if axis.Speed != 0 or abs(axis.Pos - target) > self._z_tolerance:
+        if not stopped_at_target(axis, target, self.state.position_tolerance):
             self._settling.pop(side, None)
             return False
-        if not self._z_tolerance or axis.Pos == start:
+        if not self.state.position_tolerance or axis.Pos == start:
             # 短距离调整时，初始位置可能已经在公差内，不能把未响应的轴当成到位。
             self._settling.pop(side, None)
             return axis.Pos == target
@@ -327,7 +273,7 @@ class MotionBasePlanning:
             return None
         axes = proc.plc_data.AxisList
         frame = SendMovingFrameData(HeartBeat=proc.plc_data.HeartBeat)
-        hold = [AxisData(Pos=_feedback(axes, i) or 0) for i in range(AXIS_LIST_COUNT)]
+        hold = hold_axes(axes)
         frame.AxisList = hold.copy()
         message = self._request
         self._request = None
@@ -336,21 +282,21 @@ class MotionBasePlanning:
         self._hold_exit = False
         hold_enable = 0
         try:
-            occupied = _queue_occupied(proc)
+            occupied = workpiece_queue_occupied(proc)
             frame.Status = int(occupied)
             if self.state.finished or self.state.stage == "blocked":
                 return frame
             positions = _z_feedback(axes)
             if message is not None:
                 if self.state.adjusting:
-                    _check_interlocks(proc, positions, occupied, None)
+                    self._check_interlocks(proc, positions, occupied, None)
                     hold_enable = BASE_ENABLE_MASK
                 self._accept_request(proc, positions, message)
             elif self.state.stage == "moving":
-                _check_interlocks(proc, positions, occupied, self._active_group)
+                self._check_interlocks(proc, positions, occupied, self._active_group)
             elif self.state.adjusting:
                 preparing = self.state.stage == "preparing"
-                _check_interlocks(proc, positions, occupied, None, preparing=preparing)
+                self._check_interlocks(proc, positions, occupied, None, preparing=preparing)
                 if preparing:
                     self._prepare_x(proc, frame)
                 frame.Operate = BASE_ENABLE_MASK

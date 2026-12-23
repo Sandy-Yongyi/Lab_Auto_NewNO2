@@ -22,7 +22,8 @@ from model.utils.ProcessHeartbeat import ProcessHeartbeat
 from model.utils.LoggerUtil import check_and_rotate_log, logger
 from model.utils.QueueUtil import DEFAULT_QUEUE_LIMITS, DropOldestQueue
 from model.motionplan.complete_workpiece.gun_distributors.GunDistributor import GunDistributor
-from model.motionplan.motionutil.DeviceEnableHelper import DEVICE_ENABLE_MASK, validate_enable_transition
+from model.motionplan.motionutil.DeviceEnableHelper import AUTO_MODE_BIT, CLEAN_MODE_BIT, DEVICE_ENABLE_MASK, validate_enable_transition
+from model.motionplan.motionutil.MotionCleaningPlanning import hold_axes, position_x_axes, spray_position_tolerance, workpiece_queue_occupied
 from model.motionplan.frame_by_frame.FrameSearchHelper import get_frame_fifo_step_mm
 from model.motionplan.continuous_bidirectional.ContinuousLidarScan import ContinuousLidarScan
 from model.MovingFrameData import LIDAR_LIST_COUNT, ReceiveMovingFrameData, SendMovingFrameData
@@ -39,6 +40,7 @@ class SimulatedPlcData:
         self.ChainSpeed = 0
         self.ChainStatus = "stopped"
         self.ChainCountCM = 0
+        self.HeartBeat = 0
         self.Status = 1
         self.Operate = 0
         self.AxisList = []
@@ -55,6 +57,12 @@ class PlcCommunicationProcess(multiprocessing.Process):
         self.pulse_queue = pulse_queue
         self.control_queue = control_queue
         self.device_enable_mask = 0
+        self.pc_auto_mode = False
+        self.cleaning_mode = False
+        self.cleaning_returning = False
+        self.cleaning_return_complete = False
+        self.mode_request_id = 0
+        self._cleaning_interruption = ""
         self.manual_chain_control = 0
         self._manual_chain_direction_bit = 4
         self.manual_chain_speed = 0
@@ -557,6 +565,11 @@ class PlcCommunicationProcess(multiprocessing.Process):
         if not connected:
             self.base_planner.abort("PLC 通讯中断")
             self.device_enable_mask = 0
+            self.pc_auto_mode = False
+            self.cleaning_mode = False
+            self.cleaning_returning = False
+            self._cleaning_interruption = ""
+            self._reset_device_motion()
             self.manual_chain_control = 0
             self._manual_chain_direction_bit = 4
             self.manual_chain_speed = 0
@@ -584,12 +597,18 @@ class PlcCommunicationProcess(multiprocessing.Process):
             task=task,
             pulse=int(getattr(data, "ChainPulse", 0) or 0),
             chain_speed_mm_s=float(getattr(data, "ChainSpeed", 0) or 0),
-            manual_chain_control=getattr(self, "manual_chain_control", 0),
+            manual_chain_control=PlcCommunicationProcess._chain_command(self)[0] if connected else 0,
             manual_chain_set_speed=getattr(self, "manual_chain_set_speed", 25),
             manual_chain_sent_speed=getattr(self, "_manual_chain_sent_speed", None),
             chain_stopped=PlcCommunicationProcess._manual_chain_is_stopped(self) if connected else None,
             plc_generation=getattr(self, "plc_connection_generation", None),
             plc_status=int(data.Status) if data is not None and hasattr(data, "Status") else None,
+            pc_auto_mode=getattr(self, "pc_auto_mode", False),
+            cleaning_mode=getattr(self, "cleaning_mode", False),
+            cleaning_returning=getattr(self, "cleaning_returning", False),
+            cleaning_return_complete=getattr(self, "cleaning_return_complete", False),
+            mode_request_id=getattr(self, "mode_request_id", 0),
+            cleaning_error=self._cleaning_error() if connected and getattr(self, "pc_auto_mode", False) else "",
             all_devices_safe=PlcCommunicationProcess._all_devices_at_safe(self) if connected else False,
             lidar_status=getattr(self, "lidar_status", 0),
             lidar_fault_return_pending=getattr(self, "lidar_fault_return_pending", False),
@@ -1228,6 +1247,9 @@ class PlcCommunicationProcess(multiprocessing.Process):
         return (not getattr(self, "_manual_chain_stop_samples", 0) and len(history) == 5 and len(set(history)) == 1
                 and getattr(getattr(self, "plc_data", None), "ChainSpeed", None) == 0)
 
+    def chain_stop_confirmed(self) -> bool:
+        return not self.manual_chain_control & 2 and self._manual_chain_is_stopped()
+
     def _stop_manual_chain(self) -> None:
         if self.manual_chain_control & 2:
             self.manual_chain_control &= ~2
@@ -1243,11 +1265,22 @@ class PlcCommunicationProcess(multiprocessing.Process):
                 self.manual_chain_control = 0
                 self._manual_chain_fault_stop = False
 
+    def _chain_command(self) -> tuple[int, int]:
+        """清理和底座调整临时接管链条，保留原手动控制权、方向和设定速度供退出后使用。"""
+        control = getattr(self, "manual_chain_control", 0)
+        base = getattr(self, "base_planner", None)
+        if getattr(self, "cleaning_mode", False) or (base and base.state.exclusive):
+            direction = control & 4 if control & 1 else self._manual_chain_direction_bit
+            return 1 | direction, 0
+        return control, getattr(self, "manual_chain_speed", 0)
+
     def _apply_manual_chain_command(self, command: dict) -> None:
         if self.simulation_mode or command.get("plc_generation") != self.plc_connection_generation:
             return
         action = command["manual_chain_action"]
         moving = bool(self.manual_chain_control & 2)
+        if action != "stop" and (self.cleaning_mode or self.base_planner.state.exclusive):
+            return
         if action not in ("stop", "close") and (self._manual_chain_fault_stop or not self.plc_data.Status & 1):
             return
         if action == "open" and not self.manual_chain_control & 1:
@@ -1268,15 +1301,71 @@ class PlcCommunicationProcess(multiprocessing.Process):
                 self._manual_chain_direction_bit = 4 if action == "select_forward" else 0
                 self.manual_chain_control = 1 | self._manual_chain_direction_bit
             elif action in ("forward", "reverse") and self._manual_chain_is_stopped():
+                self.cleaning_return_complete = False
                 self._manual_chain_direction_bit = 4 if action == "forward" else 0
                 self.manual_chain_control = 3 | self._manual_chain_direction_bit
+
+    def _cleaning_error(self, occupied: bool | None = None) -> str:
+        if self._cleaning_interruption:
+            return self._cleaning_interruption
+        if not self.plc_connected or self.simulation_mode or self.manual_chain_shutdown.is_set():
+            return "请启动软件并连接 PLC"
+        if self.base_planner.state.exclusive:
+            return "请先关闭设备底座调整"
+        if not self.pc_auto_mode or not self.device_enable_mask & 1:
+            return "请在自动模式下开启设备总使能"
+        if not self.plc_data.Status & 1:
+            return "请确认伺服正常"
+        if not self.chain_stop_confirmed():
+            return "请先停止链条，等待停止反馈"
+        if self.lidar_status or self.lidar_fault_return_pending or self.lidar_recovery_required or self.raw_data_timeout_active or self.realtime_queue_fault:
+            return "激光采集异常或正在恢复"
+        if occupied is None:
+            occupied = workpiece_queue_occupied(self)
+        if occupied:
+            return "队列不完整、仍有工件数据或扫描未结束"
+        if not self.cleaning_mode:
+            try:
+                spray_position_tolerance(self)
+            except ValueError as exc:
+                return str(exc)
+        return ""
+
+    def _apply_mode(self, message: dict) -> None:
+        request_id = message.get("mode_request_id")
+        if type(request_id) is not int or request_id <= self.mode_request_id or message.get("plc_generation") != self.plc_connection_generation:
+            return
+        self.mode_request_id = request_id
+        if self.simulation_mode or not self.plc_connected or self.manual_chain_shutdown.is_set() or self.base_planner.state.exclusive:
+            return
+        requested_at = message.get("requested_at")
+        if not isinstance(requested_at, (int, float)) or not 0 <= time.monotonic() - requested_at <= 2:
+            logger.warning("模式切换请求已过期，请重新操作")
+            return
+        if "pc_auto_mode" in message:
+            if type(message["pc_auto_mode"]) is bool and not self.device_enable_mask & 1 and not self.cleaning_mode:
+                self.pc_auto_mode = message["pc_auto_mode"]
+        elif message["cleaning_mode"] is False and self.cleaning_mode and not self.cleaning_returning:
+            if self._cleaning_interruption:
+                self.cleaning_mode = False
+                self._cleaning_interruption = ""
+            else:
+                self.cleaning_returning = True
+        elif message["cleaning_mode"] is True and not self.cleaning_mode and not self._cleaning_error():
+            self.device_enable_mask = 1
+            self._reset_device_motion()
+            self.cleaning_mode = True
 
     def _set_base_adjustment(self, message: dict) -> None:
         was_adjusting = self.base_planner.state.adjusting
         self.base_planner.set_adjustment(self, message)
         if was_adjusting or not self.base_planner.state.adjusting:
             return
-        # 专用模式开启时抛弃旧规划的动作状态。退出时保持设备位关闭，不触发普通关机的 Y/R/Z 回位。
+        self._reset_device_motion()
+
+    def _reset_device_motion(self) -> None:
+        """断线、清理或底座接管时丢弃旧规划，避免恢复之前的设备动作。"""
+        self.cleaning_return_complete = False
         self.last_operate_state = 0
         for cfg in self.machine_config.values():
             sn = cfg["sn"]
@@ -1288,7 +1377,7 @@ class PlcCommunicationProcess(multiprocessing.Process):
                 self.complete_workpiece_planner._reset_device_motion_state(cfg["type"], sn)
 
     def _apply_device_enable(self, msg: dict) -> None:
-        if self.base_planner.state.exclusive:
+        if self.cleaning_mode or self.base_planner.state.exclusive:
             return
         mask = msg["device_enable_mask"]
         if type(mask) is not int or not 0 <= mask <= DEVICE_ENABLE_MASK:
@@ -1296,14 +1385,16 @@ class PlcCommunicationProcess(multiprocessing.Process):
             return
         self._enable_request_id = msg.get("device_enable_request_id")
         target = mask if mask & 1 else 0
-        pc_auto = bool(int(self.plc_data.Status) & 2) if getattr(self, "plc_data", None) is not None else None
         try:
-            validate_enable_transition(getattr(self, "device_enable_mask", 0), target, pc_auto, self._all_devices_at_safe())
+            if msg.get("plc_generation", self.plc_connection_generation) != self.plc_connection_generation:
+                raise ValueError("PLC 已重连，请重新操作")
+            validate_enable_transition(self.device_enable_mask, target, self.pc_auto_mode, self._all_devices_at_safe())
         except ValueError as exc:
             self._enable_error = str(exc)
             logger.warning(f"Device enable command rejected: {exc}")
             self._publish_ui_status(connected=True, force=True)
             return
+        self.cleaning_return_complete = False
         self.device_enable_mask = target
         self._enable_error = ""
 
@@ -1316,16 +1407,18 @@ class PlcCommunicationProcess(multiprocessing.Process):
                     logger.warning("control_queue msg is not dict, skipped")
                     continue
 
+                if "pc_auto_mode" in msg or "cleaning_mode" in msg:
+                    self._apply_mode(msg)
+                    continue
                 if "base_adjustment" in msg:
                     self._set_base_adjustment(msg)
                     continue
                 if "base_targets" in msg:
-                    self.base_planner.request(msg)
+                    if not self.cleaning_mode:
+                        self.base_planner.request(msg)
                     continue
 
                 if "manual_chain_action" in msg:
-                    if self.base_planner.state.exclusive and msg["manual_chain_action"] not in ("stop", "close"):
-                        continue
                     self._apply_manual_chain_command(msg)
                     continue
 
@@ -1405,22 +1498,68 @@ class PlcCommunicationProcess(multiprocessing.Process):
             self.runtime_spray_config[key] = value
         logger.info(f"Spray runtime config updated: {self.runtime_spray_config}")
 
-    def _axis_to_moving_frame(self) -> SendMovingFrameData:
-        frame = self.base_planner.build_moving_frame(self)
-        if frame is None:
-            if is_continuous_bidirectional_mode(self.strategy_name):
-                planner = self.continuous_bidirectional_planner
-            elif is_complete_workpiece_mode(self.strategy_name):
-                planner = self.complete_workpiece_planner
-            else:
-                planner = self.frame_by_frame_motion_planner
-            frame = planner.build_moving_frame(self)
-            frame.ChainControl = getattr(self, "manual_chain_control", 0)
-            frame.ChainSpeed = getattr(self, "manual_chain_speed", 0)
+    def _strategy_frame(self) -> SendMovingFrameData:
+        if is_continuous_bidirectional_mode(self.strategy_name):
+            planner = self.continuous_bidirectional_planner
+        elif is_complete_workpiece_mode(self.strategy_name):
+            planner = self.complete_workpiece_planner
         else:
-            frame.ChainControl = self.manual_chain_control & ~2
+            planner = self.frame_by_frame_motion_planner
+        frame = planner.build_moving_frame(self)
+        if not self.pc_auto_mode or not self.device_enable_mask & 1:
+            # 即使上次规划还在回位，重连后也必须重新选择自动并开启总使能。
+            frame.Operate = AUTO_MODE_BIT if self.pc_auto_mode else 0
+            for axis in frame.AxisList:
+                axis.Speed = axis.Status = 0
+        return frame
+
+    def _hold_frame(self) -> SendMovingFrameData:
+        axes = hold_axes(self.plc_data.AxisList)
+        return SendMovingFrameData(HeartBeat=self.plc_data.HeartBeat, Status=int(workpiece_queue_occupied(self)), AxisList=axes)
+
+    def _cleaning_frame(self) -> SendMovingFrameData:
+        # 整件数据可能在本周期处理开关后才入队，每次发帧前复核。中断后须手动退出，不自动续动。
+        frame = self._hold_frame()
+        frame.Operate = (AUTO_MODE_BIT | (self.device_enable_mask & 1)) if self.pc_auto_mode else 0
+        error = self._cleaning_error(bool(frame.Status))
+        if not error:
+            try:
+                stopped = position_x_axes(self, frame, extend=not self.cleaning_returning, tolerance=spray_position_tolerance(self))
+                if not self.cleaning_returning:
+                    frame.Operate |= CLEAN_MODE_BIT
+                elif stopped:
+                    self.cleaning_mode = self.cleaning_returning = False
+                    self.cleaning_return_complete = True
+                return frame
+            except (ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError) as exc:
+                error = str(exc) or "X 轴配置或反馈无效"
+        if not self._cleaning_interruption:
+            self.cleaning_returning = False
+            self._cleaning_interruption = error
+            logger.warning(f"清理已中止，{error}，请关闭清理模式")
+        return frame
+
+    def _axis_to_moving_frame(self) -> SendMovingFrameData:
+        chain_control, chain_speed = self._chain_command()
+        if self.manual_chain_shutdown.is_set():
+            self.base_planner.abort("软件停止")
+            frame = self._hold_frame()
+            chain_control &= ~2
+            chain_speed = 0
+        elif self.cleaning_mode:
+            frame = self._cleaning_frame()
+        elif (frame := self.base_planner.build_moving_frame(self)) is not None:
+            chain_control &= ~2
+            chain_speed = 0
             if self.base_planner.state.finished:
                 self.device_enable_mask = 0
+                self.pc_auto_mode = False
+            elif self.pc_auto_mode:
+                frame.Operate |= AUTO_MODE_BIT
+        else:
+            frame = self._strategy_frame()
+        frame.ChainControl = chain_control
+        frame.ChainSpeed = chain_speed
         for lidar, count in zip(frame.LidarList, self.lidar_occlusion_counts, strict=True):
             lidar.OcclPointCount = min(count, 32767)  # PLC 字段为有符号 Int16。
         return frame

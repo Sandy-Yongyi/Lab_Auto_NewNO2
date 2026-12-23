@@ -105,6 +105,23 @@ class BasePositionConfigTests(unittest.TestCase):
             self.assertTrue(base_settings_match(base_pairs(config), updated, updated))
             self.assertEqual((500, 4200, 0), tuple(config[sn]["max_limit_pos"][0] for sn in ("4", "5", "6")))
 
+    def test_position_tolerance_applies_to_all_six_measurements_but_not_settings(self):
+        targets = ((1000, 200), (1500, 1000), (2200, 1700))
+        save_base_positions(self.path, self.config, targets)
+        pairs = base_pairs(TomlLoader.load(self.path))
+        actual = ((990, 210), (1502, 997), (2200, 1690))
+        self.assertTrue(base_settings_match(pairs, actual, targets, tolerance=10))
+        self.assertFalse(base_settings_match(pairs, (*actual[:2], (2200, 1689)), targets, tolerance=10))
+        self.assertFalse(base_settings_match(pairs, actual, targets, tolerance=9.5))
+        self.assertFalse(base_settings_match(pairs, actual, targets))
+        for incomplete in ((), actual[:2], (*actual[:2], (2200,)), (*actual[:2], (2200, None))):
+            self.assertFalse(base_settings_match(pairs, incomplete, targets, tolerance=10))
+        pairs[1][0]["safe_pos"][0] += 1
+        self.assertFalse(base_settings_match(pairs, actual, targets, tolerance=10))
+        pairs[1][0]["safe_pos"][0] -= 1
+        pairs[1][0]["max_limit_pos"][0] -= 1
+        self.assertFalse(base_settings_match(pairs, actual, targets, tolerance=10))
+
     def test_each_side_uses_its_own_rail_end_when_saving_and_reloading(self):
         self.config["6"]["max_limit_pos"][0] = 3500
         TomlLoader.save(self.config, self.path)

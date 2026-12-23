@@ -73,6 +73,7 @@ class BaseState:
     speeds: tuple[tuple[int | None, int | None], ...] = ()
     adjusting: bool = False
     mode_request_id: int = 0
+    position_tolerance: float = 0
 
     @property
     def exclusive(self) -> bool:
@@ -96,7 +97,12 @@ class UiState:
     chain_speed: int = 25
     chain_speed_mm_s: float | None = None
     device_enable_mask: int = 0
-    pc_auto_mode: bool | None = None
+    pc_auto_mode: bool = False
+    cleaning_mode: bool = False
+    cleaning_returning: bool = False
+    cleaning_return_complete: bool = False
+    cleaning_error: str = ""
+    mode_request_id: int = 0
     all_devices_safe: bool = False
     chain_status: str = "待机"
     points: Any | None = None
@@ -112,6 +118,10 @@ class UiState:
     chain_stopped: bool | None = None
     plc_connection_generation: int | None = None
     base: BaseState = BaseState()
+
+    @property
+    def chain_stop_confirmed(self) -> bool:
+        return self.chain_stopped is True and not self.manual_chain_control & 2
 
     @classmethod
     def empty(cls, strategy_name: str) -> "UiState":

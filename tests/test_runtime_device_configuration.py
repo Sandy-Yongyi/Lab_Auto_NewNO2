@@ -43,6 +43,7 @@ class RuntimeDeviceConfigurationTests(unittest.TestCase):
         proc.machine_config = TomlLoader.load(proc.machine_config_path)
         proc._initialize_device_runtime_state(return_to_safe=False)
         proc.plc_data = ReceiveMovingFrameData(Status=3)
+        proc.pc_auto_mode = True
         proc.device_enable_mask = 0x1FF
         page = DeviceConfigurationPage(controller)
         self.addCleanup(page.close)

@@ -5,6 +5,7 @@ from model.MovingFrameData import ReceiveMovingFrameData
 from model.motionplan.complete_workpiece.MotionXNSidePlanning import MotionXNSidePlanning
 from model.motionplan.motionutil.MachineAxisMap import get_axis_map, get_axis_safe_pos
 from model.motionplan.motionutil.MotionToTarget import MotionToTarget
+from model.motionplan.motionutil.MotionUtil import MotionUtil
 from model.utils.TomlLoader import TomlLoader
 
 
@@ -35,6 +36,25 @@ class MotionToTargetTests(unittest.TestCase):
                     axis.Pos += 1
                     self.assertFalse(planner.move_to_origin_safe(cfg, {}, self.plc)[1])
                 axis.Pos = safe
+
+    def test_partial_return_and_upper_limit_checks_apply_axis_tolerance_and_require_feedback(self):
+        planner = MotionToTarget(spray_cfg=self.spray)
+        util = MotionUtil(spray_cfg=self.spray)
+        cfg = self.cfg["0"]
+        axes = get_axis_map("in_rotate", "left")
+        for name, check in (("x", planner._check_x_axes_arrived_by_type), ("y", planner._check_y_axes_arrived_by_type)):
+            self.plc.AxisList[axes[name]].Pos = get_axis_safe_pos(cfg, name) + 20
+            self.assertTrue(check(cfg, self.plc))
+            self.plc.AxisList[axes[name]].Pos += 1
+            self.assertFalse(check(cfg, self.plc))
+            with patch.object(self.plc, "AxisList", []):
+                self.assertFalse(check(cfg, self.plc))
+                self.assertFalse(planner.move_x_axes_to_target(cfg, self.plc, 0, 100)[1])
+        for name, limit, tolerance in (("x", cfg["max_limit_pos"][2], 20), ("r1", cfg["max_limit_pos"][3], 2)):
+            self.plc.AxisList[axes[name]].Pos = limit - tolerance
+            self.assertTrue(util.is_axis_at_upper_limit(cfg, self.plc, name))
+            self.plc.AxisList[axes[name]].Pos -= 1
+            self.assertFalse(util.is_axis_at_upper_limit(cfg, self.plc, name))
 
     def test_default_return_keeps_z_safe_target_and_switches_speed_after_last_x_retracts(self):
         planner = MotionToTarget(spray_cfg=self.spray)

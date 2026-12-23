@@ -97,7 +97,7 @@ class MotionXNSideFramePlanning:
                 read_data_cfg = TomlLoader.load(os.path.join(config_dir, "ReadDataConfig.toml"))
         if motion_to_target is None:
             from model.motionplan.motionutil.MotionToTarget import MotionToTarget
-            motion_to_target = MotionToTarget()
+            motion_to_target = MotionToTarget(spray_cfg=spray_cfg)
 
         self.spray_cfg = spray_cfg
         self.read_data_cfg = read_data_cfg

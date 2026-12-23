@@ -7,6 +7,8 @@ from model.MovingFrameData import AxisData, SendMovingFrameData
 
 
 class ContinuousLidarScan:
+    NO_AXES_ERROR = "No PLC lidar motion axes are configured for this project."
+
     def __init__(self, read_config, spray_config):
         self.start = int(read_config.get("min_swing_pulse", 0))
         self.end = int(read_config["max_swing_pulse"])
@@ -115,7 +117,7 @@ class ContinuousLidarScan:
     def _validate_and_prepare_frame(self, frame, feedback):
         """Validate feedback length and prepare frame axis list."""
         if not LIDAR_AXIS_MAP:
-            self._fault("No PLC lidar motion axes are configured for this project.")
+            self._fault(self.NO_AXES_ERROR)
             return False
         if len(feedback.AxisList) != len(frame.AxisList):
             self._fault("PLC axis count does not match the frame definition.")

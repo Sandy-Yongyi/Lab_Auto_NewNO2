@@ -10,6 +10,7 @@ class MotionUtil:
             spray_cfg = TomlLoader.load(config_path)
         self.spray_cfg = spray_cfg
         self.spray_pos_tolerance = self.spray_cfg.get("spray_pos_tolerance", 10)
+        self.r_tolerance = int(self.spray_cfg.get("r_tolerance", 1))
         self.spray_width_distance = self.spray_cfg.get("spray_width_distance", 50)
 
     @staticmethod
@@ -42,7 +43,7 @@ class MotionUtil:
 
     def is_axis_at_upper_limit(self, machine_cfg: dict, plc_data, axis_name: str) -> bool:
         """按 PLC 位置反馈判断指定轴是否到达配置的行程上限。"""
-        from model.motionplan.motionutil.MachineAxisMap import MACHINE_AXIS_MAP, get_axis_map, get_axis_position_limits, get_axis_current_pos
+        from model.motionplan.motionutil.MachineAxisMap import MACHINE_AXIS_MAP, get_axis_map, get_axis_position_limits, read_axis_position
 
         machine_type = machine_cfg.get("type", "")
         if machine_type not in MACHINE_AXIS_MAP:
@@ -53,8 +54,9 @@ class MotionUtil:
         if axis_index is None:
             return False
         _, upper_limit = get_axis_position_limits(machine_cfg, axis_name)
-        current_position = get_axis_current_pos(plc_data, axis_index)
-        return current_position >= upper_limit - self.spray_pos_tolerance
+        current_position = read_axis_position(plc_data, axis_index)
+        tolerance = self.r_tolerance if axis_name.startswith("r") else self.spray_pos_tolerance
+        return current_position is not None and current_position >= upper_limit - tolerance
 
     def has_arrived_z(self, machine_z, chain_z):
         """检测Z轴是否到达目标"""

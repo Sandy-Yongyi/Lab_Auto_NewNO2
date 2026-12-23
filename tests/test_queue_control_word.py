@@ -1,4 +1,6 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -21,7 +23,7 @@ class QueueControlWordTests(unittest.TestCase):
         proc = SimpleNamespace(machine_config={}, num_devices=0, runtime_machine_config={}, device_enable_mask=1, plc_data=ReceiveMovingFrameData(Status=1),
                                last_operate_state=0, device_returning_to_origin={}, device_origin_complete={}, frame_queue_manager=manager,
                                mode_config={"spray_mode": 0}, lidar_status=0, raw_data_timeout_active=False, continuous_scan=scan,
-                               continuous_scan_pending=False, continuous_lidar_ready=True)
+                               continuous_scan_pending=False, continuous_lidar_ready=True, pc_auto_mode=True)
         proc.__dict__.update(overrides)
         return planner.build_moving_frame(proc)
 
@@ -42,27 +44,27 @@ class QueueControlWordTests(unittest.TestCase):
                 restored, _ = SendMovingFrameData.from_bytes(frame.to_bytes())
                 self.assertEqual(1, restored.Status)
 
-    def test_data_bit_is_independent_of_enable_faults_manual_and_cleaning(self):
+    def test_data_bit_is_independent_of_enable_faults_and_mode(self):
         stacks = {"right": [AxisFrameData([CloudRow(100, 20, 10)])]}
         for override in ({"device_enable_mask": 0}, {"plc_data": ReceiveMovingFrameData(Status=0)}, {"lidar_status": 1},
-                         {"raw_data_timeout_active": True}, {"mode_config": {"spray_mode": 1}}, {"device_enable_mask": 32769}):
+                         {"raw_data_timeout_active": True}, {"mode_config": {"spray_mode": 1}}, {"pc_auto_mode": False}):
             with self.subTest(override=override):
                 self.assertEqual(1, self.build(MotionFrameByFramePlanning(), stacks, **override).Status)
 
-    def test_cleaning_and_workpiece_status_share_one_queue_check(self):
+    def test_workpiece_status_checks_queue_once_per_frame(self):
         for occupied in (False, True):
             with self.subTest(occupied=occupied):
                 planner = MotionFrameByFramePlanning()
-                with patch.object(planner.cleaning_planner, "has_any_frame_data", return_value=occupied) as occupancy, \
-                        patch.object(planner.cleaning_planner, "log_clean_mode_blocked"), \
-                        patch.object(planner, "_build_clean_mode_enable_and_axes", return_value=0) as build_cleaning:
-                    frame = self.build(planner, plc_data=ReceiveMovingFrameData(Status=1, Operate=-32768))
+                with patch.object(planner.occupancy, "has_any_frame_data", return_value=occupied) as occupancy:
+                    frame = self.build(planner)
                 occupancy.assert_called_once()
-                self.assertIs(not occupied, build_cleaning.call_args.args[1])
                 self.assertEqual(int(occupied), frame.Status)
 
     def test_frame_occupancy_tracks_insertion_eviction_overwrite_and_clear(self):
-        manager = FrameQueueManager("model/tomls/SystemConfig.toml", stack_size=3, y_min=0, y_max=20, x_min=0, x_max=20)
+        with TemporaryDirectory() as directory:
+            config = Path(directory) / "SystemConfig.toml"
+            config.write_text('left_lidar_ids = ["1"]\nright_lidar_ids = ["2"]\n', encoding="utf-8")
+            manager = FrameQueueManager(str(config), stack_size=3, y_min=0, y_max=20, x_min=0, x_max=20)
         empty = AxisFrameData([CloudRow(0, 0, 0)])
         occupied = AxisFrameData([CloudRow(0, 0, -1)])
         self.assertFalse(manager.has_any_frame_data())

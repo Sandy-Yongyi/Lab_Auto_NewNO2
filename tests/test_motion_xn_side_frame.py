@@ -5,6 +5,7 @@ from unittest.mock import patch
 from control.PlcCommunicationProcess import PlcCommunicationProcess
 from model.MovingFrameData import ReceiveMovingFrameData
 from model.motionplan.frame_by_frame.MotionFrameByFramePlanning import MotionFrameByFramePlanning
+from model.motionplan.frame_by_frame.MotionXNSideFramePlanning import MotionXNSideFramePlanning
 from model.motionplan.motionutil.MachineAxisMap import get_axis_map
 from model.utils.MachineConfigUtil import normalize_machine_config_offsets
 from model.utils.TomlLoader import TomlLoader
@@ -18,6 +19,7 @@ class XNSideFrameTests(unittest.TestCase):
             self.proc.machine_config[sn]["z_position"] = 3000  # 本组测试的工件窗口以第 300 帧为中心。
             self.proc.machine_config[sn]["max_limit_pos"][0] = 1500
         self.proc._initialize_device_runtime_state(return_to_safe=False)
+        self.proc.pc_auto_mode = True
         self.proc.device_enable_mask = 1 | (1 << 2) | (1 << 6)
         self.proc.plc_data = ReceiveMovingFrameData(Status=3, ChainSpeed=50)
         self.proc.plc_data.ChainStatus = "moving_forward"
@@ -29,6 +31,17 @@ class XNSideFrameTests(unittest.TestCase):
         self.left = get_axis_map("xn_side", "left")
         self.right = get_axis_map("xn_side", "right")
         self.point = SimpleNamespace(FrameData=[SimpleNamespace(H_Axis=1500, V_Axis_Min=800, V_Axis_Max=1200)])
+
+    def test_safe_return_respects_separate_linear_and_rotation_tolerances(self):
+        side = MotionXNSideFramePlanning(spray_cfg={"spray_pos_tolerance": 4, "r_tolerance": 2, "frame_x_slow_in_out_enabled": 1}, read_data_cfg={})
+        cfg = {**self.proc.machine_config["1"], "safe_pos": [0, 0, 0, 0]}
+        for x, angle, ready in ((5, 0, False), (4, 3, False), (4, 2, True)):
+            with self.subTest(x=x, angle=angle):
+                side._get_state(1).stage = "return_safe"
+                self.proc.plc_data.AxisList[self.left["x8"]].Pos = x
+                self.proc.plc_data.AxisList[self.left["r8"]].Pos = angle
+                _, arrived, _ = side.auto_xn_side_move(cfg, {}, self.proc.plc_data, self.proc.frame_queue_manager)
+                self.assertEqual(ready, arrived)
 
     def test_independent_powder_offsets_and_zero_runtime_override(self):
         self.frames["left"][320] = self.point
@@ -165,7 +178,7 @@ class XNSideFrameTests(unittest.TestCase):
             axes[index].Pos = expected
         check_stage("idle", False)
 
-    def test_shutdown_cleaning_and_faults_reset_side_state(self):
+    def test_shutdown_and_faults_reset_side_state(self):
         self.planner.build_moving_frame(self.proc)
         self.assertEqual({1, 5}, set(self.side._work_states))
         self.proc.device_enable_mask &= ~(1 << 2)
@@ -176,17 +189,15 @@ class XNSideFrameTests(unittest.TestCase):
         self.assertTrue(frame.Operate & (1 << 2))
         self.assertEqual(0, frame.AxisList[self.left["x1"]].Pos)
         self.proc.plc_data.AxisList[self.left["x1"]].Pos = 0
-        for reason in ("cleaning", "servo", "timeout", "lidar"):
+        for reason in ("servo", "timeout", "lidar"):
             with self.subTest(reason=reason):
-                self.proc.plc_data.Operate = 0
                 self.proc.plc_data.Status = 3
                 self.proc.raw_data_timeout_active = False
                 self.proc.last_operate_state = 0
+                self.proc.device_returning_to_origin[5] = False
                 self.planner.build_moving_frame(self.proc)
                 self.assertIn(5, self.side._work_states)
-                if reason == "cleaning":
-                    self.proc.plc_data.Operate = self.planner.cleaning_planner.CLEAN_MODE_BIT
-                elif reason == "servo":
+                if reason == "servo":
                     self.proc.plc_data.Status = 0
                 elif reason == "timeout":
                     self.proc.raw_data_timeout_active = True

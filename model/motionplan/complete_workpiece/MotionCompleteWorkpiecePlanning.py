@@ -35,7 +35,7 @@ class MotionCompleteWorkpiecePlanning:
         spray_cfg = TomlLoader.load(os.path.join(config_dir, "SprayConfig.toml"))
         process_cfg = TomlLoader.load(os.path.join(config_dir, "ProcessConfig.toml"))
         self.motion_to_target = MotionToTarget(spray_cfg=spray_cfg)
-        self.cleaning_planner = MotionCleaningPlanning()
+        self.occupancy = MotionCleaningPlanning()
         motion_cfg = dict(spray_cfg=spray_cfg, motion_to_target=self.motion_to_target, motion_util=MotionUtil(spray_cfg=spray_cfg))
         self.out_fx_planner = MotionOutFxCompleteWorkpiecePlanning(**motion_cfg)
         self.xn_side_planner = MotionXNSidePlanning(process_cfg=process_cfg, **motion_cfg)
@@ -60,27 +60,15 @@ class MotionCompleteWorkpiecePlanning:
         """
         moving_frame = SendMovingFrameData()
         enable_value = 0
-        stop_chain = False
-
-        # 获取使能状态：Operate 的 bit0
-        plc_enable = (requested_operate(proc) & 0x01) == 1
+        operate = requested_operate(proc)
+        plc_enable = bool(operate & 1)
         axis_list = create_axis_list()
         # 检查伺服状态
         servo_alarm = not bool(int(proc.plc_data.Status) & 1)
-        operate_u16 = requested_operate(proc) & 0xFFFF
-        logger.debug(f"plc_enable={plc_enable}, servo_alarm={servo_alarm}, Operate={operate_u16}, {operate_u16:016b}")
+        logger.debug(f"plc_enable={plc_enable}, servo_alarm={servo_alarm}, Operate={operate}, {operate:016b}")
         lidar_abnormal = int(getattr(proc, "lidar_status", 0) or 0) in (1, 2, 3)
         force_disable_all = (not plc_enable) or servo_alarm or lidar_abnormal
-        force_disable_by_lidar = lidar_abnormal
-        if force_disable_by_lidar:
-            stop_chain = True
-
-        # 外二维运动
-        effective_operate = 0 if force_disable_all else requested_operate(proc)
-        clean_mode_enabled, clean_mode_ready = self._resolve_clean_mode_state(proc, force_disable_all)
-        clean_mode_just_closed = self._is_clean_mode_just_closed(proc, clean_mode_enabled)
-        if clean_mode_enabled and clean_mode_ready:
-            stop_chain = True
+        effective_operate = 0 if force_disable_all else operate
 
         # logger.info("使能打开且伺服正常，处理各设备运动")
         for sn in range(proc.num_devices):
@@ -92,24 +80,7 @@ class MotionCompleteWorkpiecePlanning:
             device_queue = _get_device_queue(proc.machine_config, proc.frame_queue_manager, sn)
             done = False
 
-            if clean_mode_enabled:
-                enable_value = self._handle_clean_mode_device(
-                    proc=proc,
-                    sn=sn,
-                    machine_cfg=machine_cfg,
-                    runtime_cfg=runtime_cfg,
-                    clean_mode_ready=clean_mode_ready,
-                    axis_list=axis_list,
-                    enable_value=enable_value,
-                )
-                continue
-
-            # 检查该设备的 Operate 位是否开启
-            # SN 与位顺序：
-            #   sn0 -> out_fx
-            #   sn1 -> xn_side
-            #   sn2 -> xn_side
-            # 因此 sn 0-5 依次对应 bit1-bit6
+            # 设备序号 0～7 对应 Operate 的 bit1～bit8。
             device_bit = sn + 1
             device_operate_enabled = (effective_operate & (1 << device_bit)) != 0
             machine_type = machine_cfg.get("type", "")
@@ -120,12 +91,7 @@ class MotionCompleteWorkpiecePlanning:
             if device_just_closed:
                 self._reset_device_motion_state(machine_type, sn)
                 logger.info(f"SN[{sn}] device closed, reset complete-workpiece motion state")
-            should_return_safe = self._should_return_safe_before_idle(
-                device_operate_enabled=device_operate_enabled,
-                device_just_closed=device_just_closed,
-                clean_mode_just_closed=clean_mode_just_closed,
-                device_returning=proc.device_returning_to_origin[sn],
-            )
+            should_return_safe = device_just_closed or proc.device_returning_to_origin[sn]
             # logger.debug(f"SN[{sn}] device_operate_enabled={device_operate_enabled}, device_just_closed={device_just_closed}")
 
             # 设备运动已关闭或刚刚关闭 → 回原点或保持位置
@@ -155,18 +121,17 @@ class MotionCompleteWorkpiecePlanning:
                 proc.device_returning_to_origin[sn] = False
                 proc.device_origin_complete[sn] = False
 
-                # 仅自动加工按工件固定参数，清洗、关闭回安全位和轴限位始终读取当前配置。
+                # 仅自动加工按工件固定参数，关闭回安全位和轴限位始终读取当前配置。
                 machine_cfg, runtime_cfg = WorkpieceMotionHelper.queued_config(device_queue, machine_cfg, runtime_cfg)
-                device_stop_chain = False
                 if machine_type == "out_fx":
-                    axis_cmds, done, device_stop_chain = self.out_fx_planner.auto_out_fx_complete_move(
+                    axis_cmds, done, _ = self.out_fx_planner.auto_out_fx_complete_move(
                         machine_cfg=machine_cfg,
                         runtime_cfg=runtime_cfg,
                         plc_data=proc.plc_data,
                         frame_queue=device_queue,
                     )
                 elif machine_type == "xn_side":
-                    axis_cmds, done, device_stop_chain = self.xn_side_planner.auto_xn_side_machine_move(
+                    axis_cmds, done, _ = self.xn_side_planner.auto_xn_side_machine_move(
                         machine_cfg=machine_cfg,
                         runtime_cfg=runtime_cfg,
                         plc_data=proc.plc_data,
@@ -174,8 +139,6 @@ class MotionCompleteWorkpiecePlanning:
                     )
                 else:
                     axis_cmds = self.motion_to_target.hold_current_position(machine_cfg, proc.plc_data)
-
-                stop_chain = stop_chain or device_stop_chain
 
                 if axis_cmds:
                     apply_device_axes_to_list(proc.machine_config, sn, axis_cmds, axis_list)
@@ -185,56 +148,14 @@ class MotionCompleteWorkpiecePlanning:
 
                 # 设备正在运动，Operate 对应位发1
                 enable_value |= 1 << device_bit
-        if not force_disable_all:
-            enable_value |= 0x01
         # 保存当前 Operate 状态作为下一次的 last_operate_state
-        proc.last_operate_state = requested_operate(proc)
+        proc.last_operate_state = operate
 
         moving_frame.AxisList = axis_list
-        moving_frame.Operate = final_operate(requested_operate(proc), enable_value)
+        moving_frame.Operate = final_operate(operate, enable_value)
         moving_frame.HeartBeat = proc.plc_data.HeartBeat
-        moving_frame.Status = int(self.cleaning_planner.has_any_workpiece(proc.frame_queue_manager))
+        moving_frame.Status = int(self.occupancy.has_any_workpiece(proc.frame_queue_manager))
         return moving_frame
-
-    def _resolve_clean_mode_state(self, proc, force_disable_all):
-        clean_mode_enabled = (not force_disable_all) and self.cleaning_planner.is_clean_mode_enabled(requested_operate(proc))
-        clean_mode_ready = clean_mode_enabled and not self.cleaning_planner.has_any_workpiece(proc.frame_queue_manager)
-        if clean_mode_enabled and not clean_mode_ready:
-            self.cleaning_planner.log_clean_mode_blocked()
-        return clean_mode_enabled, clean_mode_ready
-
-    def _handle_clean_mode_device(self, proc, sn, machine_cfg, runtime_cfg, clean_mode_ready, axis_list, enable_value):
-        if not requested_operate(proc) & (1 << (sn + 1)):
-            returning = proc.device_returning_to_origin.get(sn, False) or bool(proc.last_operate_state & (1 << (sn + 1)))
-            if returning:
-                commands, ready = self.motion_to_target.move_to_origin_safe(machine_cfg, runtime_cfg, proc.plc_data)
-                proc.device_returning_to_origin[sn] = not ready
-                proc.device_origin_complete[sn] = ready
-            else:
-                commands, ready = self.motion_to_target.hold_current_position(machine_cfg, proc.plc_data), True
-            if commands:
-                apply_device_axes_to_list(proc.machine_config, sn, commands, axis_list)
-            return enable_value | ((1 << (sn + 1)) if returning and not ready else 0)
-        proc.device_returning_to_origin[sn] = False
-        proc.device_origin_complete[sn] = False
-        axis_cmds = self.cleaning_planner.build_device_axis_cmds(machine_cfg, runtime_cfg, clean_mode_ready)
-        if axis_cmds:
-            apply_device_axes_to_list(proc.machine_config, sn, axis_cmds, axis_list)
-        return enable_value | (1 << (sn + 1))
-
-    def _is_clean_mode_just_closed(self, proc, clean_mode_enabled):
-        last_clean_mode_enabled = self.cleaning_planner.is_clean_mode_enabled(proc.last_operate_state)
-        return last_clean_mode_enabled and not clean_mode_enabled
-
-    @staticmethod
-    def _should_return_safe_before_idle(device_operate_enabled, device_just_closed, clean_mode_just_closed, device_returning):
-        if device_returning:
-            return True
-        if device_just_closed:
-            return True
-        if clean_mode_just_closed:
-            return True
-        return False
 
     def _reset_device_motion_state(self, machine_type, sn):
         """设备关闭时清理当前工件的主状态与往复子状态，避免重新开启后续喷旧工件。"""

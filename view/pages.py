@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from PySide6.QtCore import QEvent, Qt, QTimer
@@ -153,6 +154,8 @@ class RealtimeControlPage(QWidget):
 class ChainControlPanel(Panel):
     def __init__(self, controller, reference_buttons):
         super().__init__("链条控制")
+        self.content_layout.setContentsMargins(theme.ui_px(14), theme.ui_px(8), theme.ui_px(14), theme.ui_px(8))
+        self.content_layout.setSpacing(theme.ui_px(6))
         title_item = self.content_layout.itemAt(0)
         title_label = title_item.widget() if title_item is not None else None
         if isinstance(title_label, QLabel):
@@ -160,7 +163,7 @@ class ChainControlPanel(Panel):
         self.controller = controller
         self._control = 0
         self._online = False
-        self._base_lock = ""
+        self._motion_lock = ""
         self._servo_ready = False
         self._stopped = None
         self._direction = "forward"
@@ -206,7 +209,7 @@ class ChainControlPanel(Panel):
         controls.addStretch(1)
         self.grid = QGridLayout()
         self.grid.setHorizontalSpacing(0)
-        self.grid.setVerticalSpacing(theme.ui_px(10))
+        self.grid.setVerticalSpacing(theme.ui_px(6))
         self.grid.setColumnMinimumWidth(2, theme.ui_px(20))
         self.grid.addWidget(self.open_button, 0, 0)
         self.grid.addWidget(self.close_button, 0, 1)
@@ -262,7 +265,16 @@ class ChainControlPanel(Panel):
 
     def apply_state(self, state: UiState, available: bool, pending: bool = False) -> None:
         self._online = available and state.plc_connection_generation is not None
-        self._base_lock = "底座调整已锁定，请停止并重启软件" if state.base.finished else "底座调整期间禁止运行链条" if state.base.exclusive or pending else ""
+        if state.base.finished:
+            self._motion_lock = "底座调整已锁定，请停止并重启软件"
+        elif state.base.exclusive:
+            self._motion_lock = "底座调整已接管，禁止运行链条"
+        elif state.cleaning_mode:
+            self._motion_lock = "清理模式已接管，禁止运行链条"
+        elif pending:
+            self._motion_lock = "等待模式切换确认，禁止运行链条"
+        else:
+            self._motion_lock = ""
         self._servo_ready = any(device.name == "伺服" and device.online for device in state.devices)
         self._control = state.manual_chain_control if self._online else 0
         self._stopped = state.chain_stopped
@@ -277,13 +289,13 @@ class ChainControlPanel(Panel):
     def _sync(self) -> None:
         owned = bool(self._control & 1)
         running = bool(self._control & 2)
-        available = self._online and self._servo_ready and not self._base_lock
+        available = self._online and self._servo_ready and not self._motion_lock
         can_edit = available and owned and not running
         (self.open_button if owned else self.close_button).setChecked(True)
         (self.forward_button if self._direction == "forward" else self.reverse_button).setChecked(True)
         (self.run_button if running else self.stop_button).setChecked(True)
         self.open_button.setEnabled(available and not owned)
-        self.close_button.setEnabled(self._online and owned and not running and self._stopped is True)
+        self.close_button.setEnabled(self._online and not self._motion_lock and owned and not running and self._stopped is True)
         self.direction_buttons.setEnabled(can_edit)
         can_set_speed = available and owned
         self.speed.setEnabled(can_set_speed)
@@ -293,8 +305,8 @@ class ChainControlPanel(Panel):
         speed_text = "当前下发链速待通讯" if self._sent_speed is None else f"当前下发链速为 {self._sent_speed * 0.06:.2f} m/min"
         self.sent_speed_hint.setText(speed_text)
         self.sent_speed_hint.setToolTip(speed_text)
-        if self._base_lock:
-            self.hint.setText(self._base_lock)
+        if self._motion_lock:
+            self.hint.setText(self._motion_lock)
         elif not self._online:
             self.hint.setText("等待 PLC 通讯")
         elif not self._servo_ready:
@@ -321,7 +333,7 @@ class ChainControlPanel(Panel):
         try:
             if action in ("open", "forward", "reverse", "set_speed") and not authorize(self, self.controller):
                 return
-            if self._base_lock and action not in ("stop", "close"):
+            if self._motion_lock and action != "stop":
                 return
             self.controller.set_manual_chain_control(action, speed)
         except Exception as exc:
@@ -337,14 +349,13 @@ class DeviceControlPage(QWidget):
         self.controller = controller
         self._available = False
         self._last_mask = None
-        self._pc_auto_mode = None
-        self._all_safe = False
         self._state = UiState.empty(getattr(controller, "strategy_name", "frame_by_frame"))
-        self._pending_mode: int | None = None
+        self._pending_mode: tuple[ControlButton, int] | None = None
         self._mode_timeout = QTimer(self)
         self._mode_timeout.setSingleShot(True)
         self._mode_timeout.timeout.connect(self._sync)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(-1, 0, -1, 0)
         panel = Panel("设备控制")
         panel.content_layout.setContentsMargins(theme.ui_px(14), theme.ui_px(8), theme.ui_px(14), theme.ui_px(8))
         panel.content_layout.setSpacing(theme.ui_px(6))
@@ -352,29 +363,19 @@ class DeviceControlPage(QWidget):
         title_label = title_item.widget() if title_item is not None else None
         if isinstance(title_label, QLabel):
             title_label.setStyleSheet(f"font-weight: 700; color: {theme.CYAN};")
-        self.enable_button = ControlButton("设备总使能")
-        self.enable_button.setCheckable(True)
-        self.enable_button.clicked.connect(self._send)
-        self.base_adjustment_button = ControlButton("设备底座调整")
-        self.base_adjustment_button.setCheckable(True)
-        self.base_adjustment_button.clicked.connect(self._toggle_base)
         self.device_grid = QGridLayout()
         self.device_grid.setHorizontalSpacing(theme.ui_px(20))
-        self.device_grid.setVerticalSpacing(theme.ui_px(6))
+        self.device_grid.setVerticalSpacing(theme.ui_px(5))
         switches = QGridLayout()
         switches.setHorizontalSpacing(theme.ui_px(20))
-        switches.setVerticalSpacing(theme.ui_px(6))
+        switches.setVerticalSpacing(theme.ui_px(5))
         switches.setColumnStretch(0, 1)
         switches.setColumnStretch(1, 1)
-        switches.addWidget(self.enable_button, 0, 0)
-        self.enable_hint = QLabel("等待 PLC 通讯")
-        self.enable_hint.setWordWrap(True)
+        self.auto_mode_button, self.auto_hint = self._add_switch(switches, 0, "点动模式", self._toggle_auto)
+        self.enable_button, self.enable_hint = self._add_switch(switches, 1, "设备总使能", self._send)
         self.enable_hint.setStyleSheet("color: #ffffff;")
-        switches.addWidget(self.enable_hint, 0, 1)
-        switches.addWidget(self.base_adjustment_button, 1, 0)
-        self.base_hint = QLabel()
-        self.base_hint.setWordWrap(True)
-        switches.addWidget(self.base_hint, 1, 1)
+        self.cleaning_mode_button, self.cleaning_hint = self._add_switch(switches, 2, "清理模式", self._toggle_cleaning)
+        self.base_adjustment_button, self.base_hint = self._add_switch(switches, 3, "设备底座调整", self._toggle_base)
         self.device_grid.addLayout(switches, 0, 0, 1, 2)
         for column, title in enumerate(("左侧设备", "右侧设备")):
             label = QLabel(title)
@@ -390,73 +391,164 @@ class DeviceControlPage(QWidget):
             self.device_buttons.append(button)
             self.device_grid.addWidget(button, index % devices_per_side + 2, index // devices_per_side)
         panel.content_layout.addLayout(self.device_grid)
-        layout.addWidget(panel)
+        # 窗口高度不足时仅滚动设备区，链条停止按钮始终可见。
+        self.device_scroll = QScrollArea()
+        self.device_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.device_scroll.setWidgetResizable(True)
+        self.device_scroll.setWidget(panel)
+        self.device_scroll.verticalScrollBar().rangeChanged.connect(self._align_device_columns)
+        layout.addWidget(self.device_scroll, 1)
         self.chain_control_panel = ChainControlPanel(controller, (self.device_buttons[0], self.device_buttons[devices_per_side]))
         layout.addWidget(self.chain_control_panel)
-        layout.addStretch(1)
+        layout.addStretch()
         self._sync()
 
-    def _mode_status(self) -> tuple[bool, str]:
+    def showEvent(self, event):
+        super().showEvent(event)
+        # 页面显示时主窗口主题已生效，按按钮实际尺寸确定设备区高度。
+        panel = self.device_scroll.widget()
+        if panel is not None:
+            self.device_scroll.setMaximumHeight(panel.minimumSizeHint().height())
+
+    def _align_device_columns(self, minimum: int, maximum: int) -> None:
+        # 滚动条占用右侧留白，按钮仍与下方链条控制列对齐。
+        panel = self.device_scroll.widget()
+        if isinstance(panel, Panel):
+            margins = panel.content_layout.contentsMargins()
+            bar_width = self.device_scroll.verticalScrollBar().sizeHint().width() if maximum > minimum else 0
+            margins.setRight(max(0, margins.left() - bar_width))
+            panel.content_layout.setContentsMargins(margins)
+
+    @staticmethod
+    def _add_switch(grid: QGridLayout, row: int, title: str, callback) -> tuple[ControlButton, QLabel]:
+        button = ControlButton(title)
+        button.setCheckable(True)
+        button.clicked.connect(callback)
+        hint = QLabel()
+        hint.setWordWrap(True)
+        grid.addWidget(button, row, 0)
+        grid.addWidget(hint, row, 1)
+        return button, hint
+
+    def _auto_status(self) -> tuple[bool, str]:
+        if not self._available or self._state.plc_connection_generation is None:
+            return False, "等待 PLC 通讯"
+        if self._state.cleaning_mode:
+            return False, "清理期间保持自动模式和设备总使能"
+        if self._state.base.exclusive:
+            return False, "当前无法切换模式"
+        if self.enable_button.isChecked():
+            return False, "请先关闭设备总使能，再切换到点动模式"
+        return True, "点击切换到点动模式" if self._state.pc_auto_mode else "点击切换到自动模式"
+
+    def _cleaning_status(self) -> tuple[bool, str]:
+        state = self._state
+        if not self._available or state.plc_connection_generation is None:
+            return False, "等待 PLC 通讯"
+        movement = "全部 X 轴移至最大限位，其余轴保持原位"
+        if state.cleaning_mode:
+            if state.cleaning_returning:
+                return False, "全部 X 轴收回中，在安全位停稳后退出，其余轴保持原位"
+            return True, f"清理已中止，{state.cleaning_error}，请关闭清理模式" if state.cleaning_error else movement
+        if state.base.exclusive:
+            return False, "底座调整期间无法开启清理模式"
+        if not state.pc_auto_mode or not self.enable_button.isChecked():
+            return False, "请先在自动模式下开启设备总使能"
+        if not state.chain_stop_confirmed:
+            return False, "请先停止链条并等待停稳"
+        if state.cleaning_error:
+            return False, state.cleaning_error
+        if state.cleaning_return_complete:
+            return True, "全部 X 轴收回完成，清理模式已关闭"
+        return True, f"开启后{movement}"
+
+    def _base_status(self) -> tuple[bool, str]:
         base = self._state.base
         if base.finished:
             return False, base.message or "底座调整已锁定，请停止并重启软件"
         if not self._available or self._state.plc_connection_generation is None:
             return False, "等待 PLC 通讯"
-        if self._pending_mode is not None:
-            return False, "等待 PLC 确认底座调整开关" if self._mode_timeout.isActive() else "底座调整开关确认超时，请安全停止后重新启动"
         if base.adjusting:
             return True, base.ready_error or base.message or "已开启，请前往底座控制"
+        if self._state.cleaning_mode:
+            return False, "请等待清理模式退出" if self._state.cleaning_returning else "请先关闭清理模式"
         if getattr(self.controller, "control_type", 2) in (1, 3):
             return False, "底座调整需要实时激光采集"
-        if not self.enable_button.isChecked() or self._pc_auto_mode is not True:
-            return False, "请在 PC 自动模式下开启设备总使能"
+        if not self.enable_button.isChecked() or not self._state.pc_auto_mode:
+            return False, "请先在自动模式下开启设备总使能"
+        if not self._state.chain_stop_confirmed:
+            return False, "请先停止链条并等待停稳"
         return True, base.message or "开启后暂停自动规划，全部 X 轴回安全位"
 
+    def _enable_status(self) -> tuple[bool, str]:
+        if self._state.base.finished:
+            return False, "链条和设备已锁定，请停止并重启软件"
+        if not self._available:
+            return False, "等待 PLC 通讯"
+        if self._state.base.exclusive or self._state.cleaning_mode:
+            return False, "仅保留总使能，自动规划已暂停"
+        if self.enable_button.isChecked():
+            can_close = self._state.all_devices_safe and not any(b.isChecked() for b in self.device_buttons)
+            return can_close, "设备已全部关闭并安全回位，可关闭使能" if can_close else "设备未全部关闭并安全回位，无法关闭使能"
+        return (True, "自动模式可开启使能") if self._state.pc_auto_mode else (False, "点动模式无法使能")
+
+    def _toggle_auto(self, checked: bool) -> None:
+        self._request_mode(self.auto_mode_button, self.auto_hint, checked, self.controller.set_pc_auto_mode)
+
+    def _toggle_cleaning(self, checked: bool) -> None:
+        self._request_mode(self.cleaning_mode_button, self.cleaning_hint, checked, self.controller.set_cleaning_mode)
+
     def _toggle_base(self, checked: bool) -> None:
-        # 以 PLC 回执为准，授权窗口打开期间也可能发生断线或状态切换。
-        self.base_adjustment_button.setChecked(self._state.base.adjusting)
+        self._request_mode(self.base_adjustment_button, self.base_hint, checked, self.controller.set_base_adjustment)
+
+    def _request_mode(self, button: ControlButton, hint: QLabel, checked: bool, send: Callable[[bool], int]) -> None:
+        # 收到回执前保持原显示，授权期间重新连接或条件变化时取消本次请求。
+        button.setChecked(not checked)
         generation = self._state.plc_connection_generation
         try:
             if checked and not authorize(self, self.controller):
                 return
-            if not self._mode_status()[0] or self._state.base.adjusting == checked or generation != self._state.plc_connection_generation:
+            if generation != self._state.plc_connection_generation or not button.isEnabled() or button.isChecked() == checked:
                 return
-            self._pending_mode = self.controller.set_base_adjustment(checked)
+            self._pending_mode = (button, send(checked))
             self._mode_timeout.start(5000)
             self.chain_control_panel.apply_state(self._state, self._available, pending=True)
             self._sync()
         except Exception as exc:
-            self.base_hint.setText(str(exc))
+            hint.setText(str(exc))
+
+    def _devices_locked(self) -> bool:
+        state = self._state
+        return not self._available or state.base.exclusive or state.cleaning_mode or self._pending_mode is not None
 
     def _sync(self):
-        base = self._state.base
-        can_toggle, base_hint = self._mode_status()
-        unlocked = self._available and not base.exclusive and self._pending_mode is None
+        state = self._state
+        auto = self._available and state.pc_auto_mode
+        cleaning = self._available and state.cleaning_mode
         enabled = self.enable_button.isChecked()
-        signature = (unlocked, self._pc_auto_mode, self._all_safe, enabled, tuple(b.isChecked() for b in self.device_buttons), base.adjusting, can_toggle, base_hint)
+        switches = (
+            (self.auto_mode_button, self.auto_hint, auto, self._auto_status()),
+            (self.enable_button, self.enable_hint, enabled, self._enable_status()),
+            (self.cleaning_mode_button, self.cleaning_hint, cleaning, self._cleaning_status()),
+            (self.base_adjustment_button, self.base_hint, state.base.adjusting and not state.base.finished, self._base_status()),
+        )
+        pending = self._pending_mode[0] if self._pending_mode is not None else None
+        unlocked = auto and enabled and not self._devices_locked()
+        signature = (switches, pending, self._mode_timeout.isActive(), unlocked, tuple(b.isChecked() for b in self.device_buttons))
         if signature == getattr(self, "_last_sync_signature", None):
             return
-        self.base_adjustment_button.setChecked(base.adjusting and not base.finished)
-        self.base_adjustment_button.setEnabled(can_toggle)
-        self.base_hint.setText(base_hint)
-        can_close = self._all_safe and not any(b.isChecked() for b in self.device_buttons)
-        self.enable_button.setEnabled(unlocked and (can_close if enabled else self._pc_auto_mode is True))
-        hint = "等待 PLC 通讯" if not self._available else "等待PC自动模式反馈，无法使能"
-        if base.finished:
-            hint = "链条和设备已锁定，请停止并重启软件"
-        elif self._available and base.exclusive:
-            hint = "底座调整中，设备自动规划已暂停"
-        elif self._available:
-            if enabled:
-                hint = "设备已全部关闭并安全回位，可关闭使能" if can_close else "设备未全部关闭并安全回位，无法关闭使能"
-            elif self._pc_auto_mode is not None:
-                hint = "PC自动模式可开启使能" if self._pc_auto_mode else "PLC点动模式无法使能"
-        self.enable_hint.setText(hint)
+        self.auto_mode_button.setText("自动模式" if auto else "点动模式")
+        for button, hint, checked, (can_toggle, message) in switches:
+            button.setChecked(checked)
+            button.setEnabled(can_toggle and pending is None)
+            if button is pending:
+                message = "等待模式切换确认" if self._mode_timeout.isActive() else "模式切换确认超时，请安全停止后重新启动"
+            hint.setText(message)
         for button in self.device_buttons:
             if not enabled:
                 button.setChecked(False)
-            button.setEnabled(unlocked and enabled)
-        for button in (self.enable_button, self.base_adjustment_button, *self.device_buttons):
+            button.setEnabled(unlocked)
+        for button in (self.auto_mode_button, self.enable_button, self.cleaning_mode_button, self.base_adjustment_button, *self.device_buttons):
             button.setStyleSheet(f"background: #12613f; border-color: {theme.GREEN}; color: #ffffff;" if button.isChecked() else "")
         self._last_sync_signature = signature
 
@@ -464,13 +556,14 @@ class DeviceControlPage(QWidget):
         try:
             if not self._available:
                 raise RuntimeError("PLC 未连接或正在停止")
-            if not authorize(self, self.controller) or self._state.base.exclusive or self._pending_mode is not None:
+            generation = self._state.plc_connection_generation
+            if not authorize(self, self.controller) or generation != self._state.plc_connection_generation or self._devices_locked():
                 self._set_mask(self._last_mask or 0)
                 return
             mask = 0
             if self.enable_button.isChecked():
                 mask = 1 | sum(1 << i for i, b in enumerate(self.device_buttons, 1) if b.isChecked())
-            validate_enable_transition(self._last_mask or 0, mask, self._pc_auto_mode, self._all_safe)
+            validate_enable_transition(self._last_mask or 0, mask, self._state.pc_auto_mode, self._state.all_devices_safe)
             self.controller.set_device_enable_mask(mask)
             self._last_mask = mask
             self._sync()
@@ -487,15 +580,17 @@ class DeviceControlPage(QWidget):
     def apply_state(self, state: UiState):
         previous_generation = self._state.plc_connection_generation
         self._state = state
-        self._pc_auto_mode = state.pc_auto_mode
-        self._all_safe = state.all_devices_safe
         self._available = state.running and not state.stopping and any(d.name == "PLC" and d.online for d in state.devices)
         if self._pending_mode is not None:
-            if not self._available or state.base.finished or state.plc_connection_generation != previous_generation or state.base.mode_request_id >= self._pending_mode:
+            button, request_id = self._pending_mode
+            confirmed = state.base.mode_request_id if button is self.base_adjustment_button else state.mode_request_id
+            if not self._available or state.base.finished or state.plc_connection_generation != previous_generation or confirmed >= request_id:
                 self._pending_mode = None
                 self._mode_timeout.stop()
         self.chain_control_panel.apply_state(state, self._available, pending=self._pending_mode is not None)
         mask = state.device_enable_mask if self._available and not state.base.finished else 0
+        if state.cleaning_mode or state.base.exclusive:
+            mask &= 1
         if mask != self._last_mask or not self._available:
             self._last_mask = mask
             self._set_mask(mask)

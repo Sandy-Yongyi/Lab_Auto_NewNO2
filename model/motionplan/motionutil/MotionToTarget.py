@@ -72,11 +72,11 @@ class MotionToTarget:
             limited_target = MotionUtil.clamp_position(int(target or 0), min_limit, max_limit)
             speed_limit = get_axis_speed_limit(machine_cfg, axis_name)
             axis_cmds[axis_name] = MotionUtil.build_axis(limited_target, int(speed or 0), int(status or 0), speed_limit)
-            current = get_axis_current_pos(plc_data, axis_map[axis_name])
-            if abs(current - limited_target) > int(self.tolerance or 0):
+            current = read_axis_position(plc_data, axis_map[axis_name])
+            if not self.is_axis_at_target(axis_name, current, limited_target):
                 all_ready = False
 
-        return axis_cmds, all_ready
+        return axis_cmds, bool(axis_cmds) and all_ready
 
     def move_to_origin_safe(self, machine_cfg, runtime_cfg, plc_data):
         """
@@ -223,57 +223,21 @@ class MotionToTarget:
         return getattr(plc_data, "ChainStatus", "stopped") == "moving_forward"
 
     def _check_y_axes_arrived_by_type(self, machine_cfg, plc_data):
-        """
-        检查设备类型的 Y 轴是否已到达配置安全位
-
-        用于 out_rotate / in_rotate 设备回安全位时判断 Y 轴是否先到位
-        """
-        tol = self.tolerance
-        machine_type = machine_cfg.get("type", "")
-        orientation = machine_cfg.get("install_orietation", "left")
-        axis_type_list = machine_cfg.get("axis_type", [])
-        axis_map = get_axis_map(machine_type, orientation)
-        for axis_name in axis_type_list:
-            if axis_name.startswith("y") and axis_name in axis_map:
-                cur_pos = get_axis_current_pos(plc_data, axis_map[axis_name])
-                min_limit, max_limit = get_axis_position_limits(machine_cfg, axis_name)
-                target_pos = MotionUtil.clamp_position(self._get_axis_safe_pos(machine_cfg, axis_name), min_limit, max_limit)
-                if abs(cur_pos - target_pos) > tol:
-                    return False
-        return True
+        return self._check_device_axes_arrived(machine_cfg, plc_data, prefix="y")
 
     def _check_x_axes_arrived_by_type(self, machine_cfg, plc_data):
-        """
-        检查设备类型的所有 X 型轴是否已到达配置安全位
-
-        X 型轴: axis_type 中以 "x" 开头的轴 (x, x1, x2, ..., x5)
-        """
-        tol = self.tolerance
-        machine_type = machine_cfg.get("type", "")
-        orientation = machine_cfg.get("install_orietation", "left")
-        axis_type_list = machine_cfg.get("axis_type", [])
-        axis_map = get_axis_map(machine_type, orientation)
-        for axis_name in axis_type_list:
-            if axis_name.startswith("x") and axis_name in axis_map:
-                cur_pos = get_axis_current_pos(plc_data, axis_map[axis_name])
-                min_limit, max_limit = get_axis_position_limits(machine_cfg, axis_name)
-                target_pos = MotionUtil.clamp_position(self._get_axis_safe_pos(machine_cfg, axis_name), min_limit, max_limit)
-                if abs(cur_pos - target_pos) > tol:
-                    return False
-        return True
+        return self._check_device_axes_arrived(machine_cfg, plc_data, prefix="x")
 
     @staticmethod
     def has_position_feedback(machine_cfg, plc_data):
         axis_map = get_axis_map(machine_cfg["type"], machine_cfg.get("install_orietation", "left"))
         return all(read_axis_position(plc_data, index) is not None for index in axis_map.values())
 
-    def _check_device_axes_arrived(self, machine_cfg, plc_data):
-        """
-        检查设备类型的所有轴是否均已到达配置安全位
-        """
+    def _check_device_axes_arrived(self, machine_cfg, plc_data, *, prefix: str = ""):
+        """按各轴公差检查安全位。可单独检查回位流程中先行的 X 或 Y 轴。"""
         machine_type = machine_cfg.get("type", "")
         orientation = machine_cfg.get("install_orietation", "left")
-        axis_type_list = machine_cfg.get("axis_type", [])
+        axis_type_list = [name for name in machine_cfg.get("axis_type", []) if name.startswith(prefix)]
         axis_map = get_axis_map(machine_type, orientation)
         if not axis_type_list or any(name not in axis_map for name in axis_type_list):
             return False

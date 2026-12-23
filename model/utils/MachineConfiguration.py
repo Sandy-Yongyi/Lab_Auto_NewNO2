@@ -22,7 +22,7 @@ def _get_param_range_rules(sn: int | None = None, strategy_name="frame_by_frame"
 
     try:
         spray_cfg = TomlLoader.load(spray_config_path)
-        z_tolerance = int(spray_cfg.get("spray_pos_tolerance", 10) or 10)
+        z_tolerance = int(spray_cfg.get("spray_pos_tolerance", 10))
         z_spray_position_max = max(z_pos_min, z_pos_max - z_tolerance - 1)
         return {
             "tracking": (0, 1),

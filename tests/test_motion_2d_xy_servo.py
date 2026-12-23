@@ -19,6 +19,14 @@ class XYServoTests(unittest.TestCase):
     def put(self, index, y=200, x=500):
         self.frames[index] = AxisFrameData([CloudRow(y, x + 100, x)])
 
+    def test_safe_return_respects_the_same_tolerance_as_reciprocation(self):
+        for x, y, ready in ((6, 5, False), (5, 6, False), (5, 5, True)):
+            with self.subTest(x=x, y=y):
+                self.plc.AxisList[38].Pos = x
+                self.plc.AxisList[37].Pos = y
+                _, arrived = self.planner.build_zero_commands(self.config, {}, self.plc)
+                self.assertEqual(ready, arrived)
+
     def test_geometry_and_independent_gun_bands(self):
         for index, expected in ((150, 1), (200, 2), (250, 4), (175, 3), (225, 6)):
             with self.subTest(index=index):
@@ -160,10 +168,10 @@ class XYServoTests(unittest.TestCase):
         from model.motionplan.frame_by_frame.MotionFrameByFramePlanning import MotionFrameByFramePlanning
         right = {**self.config, "sn": 5, "install_orietation": "right"}
         self.plc.Status = 1
-        self.plc.Operate = 1 | (1 << 3) | (1 << 6)
+        self.plc.Operate = -1
         proc = SimpleNamespace(machine_config={"2": self.config, "5": right}, runtime_machine_config={}, num_devices=6, plc_data=self.plc, mode_config={"spray_mode": 0},
-                               device_enable_mask=self.plc.Operate, last_operate_state=0, device_returning_to_origin=dict.fromkeys(range(6), False),
-                               device_origin_complete={}, frame_queue_manager=self.queues,
+                               device_enable_mask=1 | (1 << 3) | (1 << 6), last_operate_state=0, device_returning_to_origin=dict.fromkeys(range(6), False),
+                               device_origin_complete={}, frame_queue_manager=self.queues, pc_auto_mode=True,
                                lidar_status=0, raw_data_timeout_active=False)
         return MotionFrameByFramePlanning(), proc
 
@@ -180,16 +188,16 @@ class XYServoTests(unittest.TestCase):
         self.assertEqual((7, 7), (restored.AxisList[38].Status, restored.AxisList[77].Status))
         self.assertEqual(0x0001, restored.Status & 0xFFFF)
 
-    def test_pc_auto_status_bit_does_not_trigger_servo_alarm(self):
+    def test_reserved_status_bit_does_not_trigger_servo_alarm(self):
         self.put(200)
         planner, proc = self.make_runtime()
         proc.plc_data.Status = 3
         frame = planner.build_moving_frame(proc)
         self.assertEqual((2, 2), (frame.AxisList[38].Status, frame.AxisList[77].Status))
 
-    def test_disabled_fault_and_cleaning_paths_clear_guns(self):
+    def test_disabled_and_fault_paths_clear_guns(self):
         self.put(200)
-        for reason in ("disabled", "servo_fault", "lidar_fault", "timeout", "cleaning"):
+        for reason in ("disabled", "servo_fault", "lidar_fault", "timeout"):
             with self.subTest(reason=reason):
                 planner, proc = self.make_runtime()
                 if reason == "disabled":
@@ -198,10 +206,8 @@ class XYServoTests(unittest.TestCase):
                     self.plc.Status = 0
                 elif reason == "lidar_fault":
                     proc.lidar_status = 1
-                elif reason == "timeout":
-                    proc.raw_data_timeout_active = True
                 else:
-                    self.plc.Operate |= planner.cleaning_planner.CLEAN_MODE_BIT
+                    proc.raw_data_timeout_active = True
                 frame = planner.build_moving_frame(proc)
                 self.assertEqual((0, 0), (frame.AxisList[38].Status, frame.AxisList[77].Status))
 

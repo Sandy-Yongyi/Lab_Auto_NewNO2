@@ -1,16 +1,100 @@
-from model.motionplan.motionutil.MachineAxisMap import get_axis_position_limits, get_axis_speed_limit, get_axis_safe_pos
-from model.motionplan.motionutil.MotionUtil import MotionUtil
+from model.motionplan.continuous_bidirectional.ContinuousLidarScan import ContinuousLidarScan
+from model.MovingFrameData import AXIS_LIST_COUNT, AxisData
+from model.motionplan.motionutil.MachineAxisMap import INT16_MAX, INT16_MIN, MACHINE_AXIS_MAP, get_axis_map, get_axis_position_limits, get_axis_safe_pos, get_axis_speed_limit
 from model.motionplan.frame_by_frame.FrameSearchHelper import frame_has_data
-from model.utils.LoggerUtil import logger
+
+
+MIN_FRAME_QUEUE_SIZE = 1500
+X_INDICES = {index for sides in MACHINE_AXIS_MAP.values() for axes in sides.values() for name, index in axes.items() if name.startswith("x")}
+
+
+def axis_feedback(axes, index, field="Pos") -> int | None:
+    value = getattr(axes[index], field, None) if index < len(axes) else None
+    return value if type(value) is int and INT16_MIN <= value <= INT16_MAX else None
+
+
+def hold_axes(axes) -> list[AxisData]:
+    """保持 PLC 实测位置，清零速度和喷枪状态。"""
+    return [AxisData(Pos=axis_feedback(axes, index) or 0) for index in range(AXIS_LIST_COUNT)]
+
+
+def x_axes(proc):
+    axes = proc.plc_data.AxisList
+    if len(axes) != AXIS_LIST_COUNT or any(axis_feedback(axes, index) is None for index in range(AXIS_LIST_COUNT)):
+        raise ValueError("PLC 轴位置反馈不完整")
+    seen = set()
+    for cfg in proc.machine_config.values():
+        for name, index in get_axis_map(cfg["type"], cfg["install_orietation"]).items():
+            if not name.startswith("x"):
+                continue
+            if index in seen:
+                raise ValueError("设备 X 轴映射重复")
+            seen.add(index)
+            if axis_feedback(axes, index, "Speed") is None:
+                raise ValueError(f"设备 {cfg['sn']} 的 {name.upper()} 轴速度反馈不完整")
+            lower, upper = get_axis_position_limits(cfg, name, INT16_MAX + 1, INT16_MIN - 1)
+            safe = get_axis_safe_pos(cfg, name, INT16_MIN - 1)
+            if not INT16_MIN <= lower <= safe <= upper <= INT16_MAX:
+                raise ValueError(f"设备 {cfg['sn']} 的 {name.upper()} 轴限位或安全位置无效")
+            yield cfg, name, index, safe, upper
+    if seen != X_INDICES:
+        raise ValueError("设备 X 轴映射不完整")
+
+
+def spray_position_tolerance(proc) -> float:
+    tolerance = proc.runtime_spray_config.get("spray_pos_tolerance", 0)
+    if type(tolerance) not in (int, float) or not 0 <= tolerance <= INT16_MAX:
+        raise ValueError("spray_pos_tolerance 定位公差无效")
+    return tolerance
+
+
+def stopped_at_target(axis: AxisData, target: int, tolerance: float) -> bool:
+    return axis.Speed == 0 and abs(axis.Pos - target) <= tolerance
+
+
+def position_x_axes(proc, frame, *, extend: bool, tolerance: float) -> bool:
+    """清理时伸到各自上限，退出清理或准备底座调整时收回。全部校验通过才写入指令。"""
+    commands = {}
+    stopped = True
+    for cfg, name, index, safe, upper in x_axes(proc):
+        axis = proc.plc_data.AxisList[index]
+        target = upper if extend else safe
+        if stopped_at_target(axis, target, tolerance):
+            continue
+        stopped = False
+        if axis.Pos != target:
+            runtime = proc.runtime_machine_config.get(cfg["sn"], {})
+            speed = runtime.get("x_pos_speed", cfg.get("x_pos_speed"))
+            limit = get_axis_speed_limit(cfg, name, 0)
+            if type(speed) is not int or speed <= 0 or not 0 < limit <= INT16_MAX:
+                raise ValueError(f"设备 {cfg['sn']} 的 X 轴定位速度或速度上限无效")
+            commands[index] = AxisData(Pos=target, Speed=min(speed, limit))
+    for index, command in commands.items():
+        frame.AxisList[index] = command
+    return stopped
+
+
+def workpiece_queue_occupied(proc) -> bool:
+    """清理和底座调整共用，每个方向队列完整且为空才允许动作，不推进 FIFO。"""
+    manager = proc.frame_queue_manager
+    if not manager or not manager.active_directions:
+        return True
+    check = MotionCleaningPlanning()
+    if proc.strategy_name == "frame_by_frame":
+        if any(len(manager.frame_stack.get(direction, ())) < MIN_FRAME_QUEUE_SIZE for direction in manager.active_directions):
+            return True
+        return check.has_any_frame_data(manager)
+    if proc.strategy_name == "complete_workpiece":
+        return any(not manager.queues.get(direction) for direction in manager.active_directions) or check.has_any_workpiece(manager)
+    scan = proc.continuous_scan
+    stationary = scan.stage == "waiting" or (scan.stage == "fault" and scan.error == ContinuousLidarScan.NO_AXES_ERROR)
+    if not stationary or proc.continuous_scan_pending:
+        return True
+    return any(len(manager.frame_stack.get(d, ())) != 3 for d in manager.active_directions) or check.has_any_continuous_workpiece(manager)
 
 
 class MotionCleaningPlanning:
-    """清理模式运动规划。"""
-
-    CLEAN_MODE_BIT = 1 << 15
-
-    def is_clean_mode_enabled(self, operate: int) -> bool:
-        return (int(operate or 0) & self.CLEAN_MODE_BIT) != 0
+    """各规划策略共用的工件占用判定。"""
 
     def has_any_workpiece(self, frame_queue_manager) -> bool:
         queues = getattr(frame_queue_manager, "queues", {}) or {}
@@ -39,51 +123,6 @@ class MotionCleaningPlanning:
             if any(item is not None for item in (station_slots or [])):
                 return True
         return False
-
-    def resolve_continuous_mode_state(self, operate: int, last_operate: int, frame_queue_manager, force_disable_all: bool):
-        """统一计算第三模式的清理开关、队列就绪状态和关闭沿。"""
-        clean_mode_enabled = not force_disable_all and self.is_clean_mode_enabled(operate)
-        clean_mode_ready = clean_mode_enabled and not self.has_any_continuous_workpiece(frame_queue_manager)
-        clean_mode_just_closed = self.is_clean_mode_enabled(last_operate) and not clean_mode_enabled
-        if clean_mode_enabled and not clean_mode_ready:
-            self.log_clean_mode_blocked("Workpiece data remains in station slots; disable cleaning mode.")
-        return clean_mode_enabled, clean_mode_ready, clean_mode_just_closed
-
-    def build_device_axis_cmds(self, machine_cfg, runtime_cfg, clean_ready: bool):
-        axis_cmds = {}
-        axis_type_list = machine_cfg.get("axis_type", []) or []
-        x_pos_speed = int(runtime_cfg.get("x_pos_speed", machine_cfg.get("x_pos_speed", 100)) or 100)
-        y_pos_speed = int(runtime_cfg.get("y_pos_speed", machine_cfg.get("y_pos_speed", 100)) or 100)
-        z_pos_speed = int(runtime_cfg.get("z_zeroing_speed", machine_cfg.get("z_zeroing_speed", 100)) or 100)
-
-        for axis_name in axis_type_list:
-            min_limit, max_limit = get_axis_position_limits(machine_cfg, axis_name)
-            speed_limit = get_axis_speed_limit(machine_cfg, axis_name)
-
-            if axis_name.startswith("x"):
-                target = max_limit if clean_ready else get_axis_safe_pos(machine_cfg, axis_name, default=0)
-                target = MotionUtil.clamp_position(int(target or 0), min_limit, max_limit)
-                axis_cmds[axis_name] = MotionUtil.build_axis(target, x_pos_speed, 0, speed_limit)
-                continue
-
-            if axis_name.startswith("y"):
-                target = MotionUtil.clamp_position(get_axis_safe_pos(machine_cfg, axis_name, default=0), min_limit, max_limit)
-                axis_cmds[axis_name] = MotionUtil.build_axis(target, y_pos_speed, 0, speed_limit)
-                continue
-
-            if axis_name == "z":
-                target = MotionUtil.clamp_position(get_axis_safe_pos(machine_cfg, axis_name, default=0), min_limit, max_limit)
-                axis_cmds[axis_name] = MotionUtil.build_axis(target, z_pos_speed, 0, speed_limit)
-                continue
-
-            target = MotionUtil.clamp_position(get_axis_safe_pos(machine_cfg, axis_name, default=0), min_limit, max_limit)
-            axis_cmds[axis_name] = MotionUtil.build_axis(target, x_pos_speed, 0, speed_limit)
-
-        return axis_cmds
-
-    def log_clean_mode_blocked(self, message="当前内部有工件请关闭清理模式"):
-        print(message)
-        logger.warning(message)
 
     @staticmethod
     def _queue_has_workpiece(queue_data, is_empty_data=None) -> bool:

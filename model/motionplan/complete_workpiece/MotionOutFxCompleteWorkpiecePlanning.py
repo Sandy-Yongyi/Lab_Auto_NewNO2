@@ -56,9 +56,9 @@ class MotionOutFxCompleteWorkpiecePlanning:
     def __init__(self, spray_cfg=None, motion_to_target=None, motion_util=None):
         config_dir = os.path.join(os.getcwd(), "model", "tomls")
         self.spray_cfg = spray_cfg if spray_cfg is not None else TomlLoader.load(os.path.join(config_dir, "SprayConfig.toml"))
-        self.motion_to_target = motion_to_target if motion_to_target is not None else MotionToTarget()
-        self.motion_util = motion_util if motion_util is not None else MotionUtil()
-        self.spray_pos_tolerance = int(self.spray_cfg.get("spray_pos_tolerance", 10) or 10)
+        self.motion_to_target = motion_to_target if motion_to_target is not None else MotionToTarget(spray_cfg=self.spray_cfg)
+        self.motion_util = motion_util if motion_util is not None else MotionUtil(spray_cfg=self.spray_cfg)
+        self.spray_pos_tolerance = int(self.spray_cfg.get("spray_pos_tolerance", 10))
         self._work_states: dict[int, OutFxCompleteMotionState] = {}
 
     def reset_motion_state(self, sn=None):

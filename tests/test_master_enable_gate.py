@@ -30,12 +30,12 @@ class MasterEnableGateTests(unittest.TestCase):
         state = UiState(strategy_name="frame_by_frame", running=True, devices=(DeviceState("PLC", True),), pc_auto_mode=False)
         page.apply_state(state)
         self.assertFalse(page.enable_button.isEnabled())
-        self.assertEqual("PLC点动模式无法使能", page.enable_hint.text())
+        self.assertEqual("点动模式无法使能", page.enable_hint.text())
         page.enable_button.click()
         self.assertEqual([], sent)
         page.apply_state(replace(state, pc_auto_mode=True))
         self.assertTrue(page.enable_button.isEnabled())
-        self.assertEqual("PC自动模式可开启使能", page.enable_hint.text())
+        self.assertEqual("自动模式可开启使能", page.enable_hint.text())
         page.enable_button.click()
         self.assertEqual(1, sent[-1])
         self.assertFalse(page.enable_button.isEnabled())
@@ -48,15 +48,18 @@ class MasterEnableGateTests(unittest.TestCase):
         self.assertTrue(page.enable_hint.wordWrap())
         self.assertFalse(hasattr(page, "result"))
 
-    def test_worker_checks_live_feedback_not_only_ui_permission(self):
+    def test_worker_requires_software_auto_mode_and_live_safe_positions(self):
+        import time
         from control.PlcCommunicationProcess import PlcCommunicationProcess
         p = PlcCommunicationProcess(queue.Queue(), queue.Queue(), queue.Queue())
-        p.plc_data = SimpleNamespace(Status=1)
+        p.plc_connected = True
+        p.plc_data = SimpleNamespace(Status=3)
         p._all_devices_at_safe = lambda: True
         p.control_queue.put({"device_enable_mask": 1})
         p._update_enable_value()
         self.assertEqual(0, p.device_enable_mask)
-        p.plc_data.Status = 3
+        p.plc_data.Status = 1
+        p.control_queue.put({"pc_auto_mode": True, "mode_request_id": 1, "plc_generation": 0, "requested_at": time.monotonic()})
         p.control_queue.put({"device_enable_mask": 1})
         p._update_enable_value()
         self.assertEqual(1, p.device_enable_mask)

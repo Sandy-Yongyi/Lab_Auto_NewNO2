@@ -100,10 +100,13 @@ def _base_settings(pairs, targets: BaseTargets):
         yield from zip(devices, side_targets, remaining_z(side_targets, end))
 
 
-def base_settings_match(pairs, positions, targets: BaseTargets | tuple[()]) -> bool:
-    """原位确认也允许修正旧版行程，无需额外移动轴。"""
-    if not targets or positions != targets:
+def base_settings_match(pairs, positions, targets: BaseTargets | tuple[()], *, tolerance: float = 0) -> bool:
+    """公差仅用于六根 Z 轴的实测位置，安全位和行程配置仍须精确匹配。"""
+    if not targets or not positions or len(positions) != len(targets):
         return False
+    for actual, expected in zip(positions, targets):
+        if not actual or len(actual) != len(expected) or not all(z is not None and abs(z - target) <= tolerance for z, target in zip(actual, expected)):
+            return False
     for device, target, stroke in _base_settings(pairs, targets):
         if device["safe_pos"][0] != target or device.get("_stored_z_stroke", device["max_limit_pos"][0]) != stroke:
             return False

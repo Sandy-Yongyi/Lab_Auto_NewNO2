@@ -24,7 +24,7 @@ class MotionReciprocate:
     def __init__(self, spray_cfg=None):
         config_path = os.path.join(os.getcwd(), "model", "tomls", "SprayConfig.toml")
         self.spray_cfg = spray_cfg if spray_cfg is not None else TomlLoader.load(config_path)
-        self.tolerance = int(self.spray_cfg.get("spray_pos_tolerance", 10) or 10)
+        self.tolerance = int(self.spray_cfg.get("spray_pos_tolerance", 10))
         self.min_recip_distance = int(self.spray_cfg.get("min_recip_distance", 60) or 60)
         self._rect_states: dict[str, RectReciprocateState] = {}
         self._y_states: dict[str, YReciprocateState] = {}

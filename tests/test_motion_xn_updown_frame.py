@@ -18,6 +18,7 @@ class XNUpdownFrameTests(unittest.TestCase):
         self.cfg["max_limit_pos"][0] = 1500
         self.cfg.update(safe_pos=[120, 40, 60, 15], x_position=1000, z_position=2000, spray_functions=["out_up", "out_down"])
         self.proc._initialize_device_runtime_state(return_to_safe=False)
+        self.proc.pc_auto_mode = True
         self.proc.device_enable_mask = 1 | (1 << 3)
         self.proc.plc_data = ReceiveMovingFrameData(Status=3, ChainSpeed=50)
         self.proc.plc_data.ChainStatus = "moving_forward"
@@ -264,19 +265,12 @@ class XNUpdownFrameTests(unittest.TestCase):
         self.assertEqual((200, 910), tuple(frame.AxisList[self.left[y]].Pos for y in ("y1", "y2")))
         self.assertFalse(self.planner.stop_chain_requested)
 
-    def test_cleaning_extends_x_while_y_and_r_return_to_configured_positions(self):
+    def test_reserved_operate_feedback_does_not_interrupt_spraying(self):
         self.cloud()
         self.feedback(y1=200, y2=910, x1=450, x2=450)
         self.assertEqual((750, 1), self.x_command())
-        self.cloud(count=0)
-        self.proc.plc_data.Operate = 1 << 15
-        axes = self.move()
-        self.assertEqual((120, 40, 1500, 15, 40, 1500, 15), tuple(axis.Pos for axis in axes.values()))
-        self.assertFalse(any(axis.Status for axis in axes.values()))
-        self.assertTrue(self.planner.stop_chain_requested)  # 总调度清理保护。
-        self.proc.plc_data.Operate = 0
-        axes = self.move()
-        self.assertEqual((60, 60), (axes["x1"].Pos, axes["x2"].Pos))
+        self.proc.plc_data.Operate = -32768
+        self.assertEqual((750, 1), self.x_command())
         self.assertFalse(self.planner.stop_chain_requested)
 
     def test_servo_fault_timeout_and_lidar_interlock_all_retract_before_returning_y_and_r(self):

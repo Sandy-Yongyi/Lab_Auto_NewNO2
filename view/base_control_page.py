@@ -361,8 +361,8 @@ class BaseControlPage(QScrollArea):
             return base.message or "等待全部设备 X 轴回到安全位置"
         if len(base.positions) != 3 or any(None in pair for pair in base.positions):
             return "等待左右底座位置反馈"
-        if base_settings_match(self.diagram.pairs, base.positions, self._targets):
-            return "目标与当前底座及配置一致，无需调整"
+        if base_settings_match(self.diagram.pairs, base.positions, self._targets, tolerance=base.position_tolerance):
+            return "底座已在目标公差内，配置一致，无需调整"
         return ""
 
     def _refresh(self):

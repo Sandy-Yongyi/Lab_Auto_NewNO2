@@ -46,6 +46,8 @@ class ControlCenter:
         self._base_request_id = 0
         self._base_mode_request_id = 0
         self._base_mode_generation: int | None = None
+        self._mode_request_id = 0
+        self._mode_generation: int | None = None
         self._local_alarms: tuple[str, ...] = ()
         self._shutdown = ShutdownCoordinator(self._runtime.stop_pipeline, self._stop_results.put) if async_stop else None
         self._state = UiState.empty(strategy_name)
@@ -65,6 +67,11 @@ class ControlCenter:
         if not state.running or state.stopping or state.base.finished or state.plc_connection_generation is None:
             return False
         return self._base_mode_generation == state.plc_connection_generation and state.base.mode_request_id < self._base_mode_request_id
+
+    @property
+    def mode_pending(self) -> bool:
+        state = self._state
+        return self._mode_generation is not None and self._mode_generation == state.plc_connection_generation and state.mode_request_id < self._mode_request_id
 
     @property
     def strategy_name(self) -> str:
@@ -98,9 +105,11 @@ class ControlCenter:
         if self.running or self.stopping:
             return False
         self._base_mode_generation = None
+        self._mode_generation = None
         self._startup_failed = False
         self._local_alarms = ()
-        self._state = self._replace_state(running=True, chain_status="启动中", alarms=(), base=BaseState(), plc_connection_generation=None)
+        self._state = self._replace_state(running=True, chain_status="启动中", alarms=(), base=BaseState(), plc_connection_generation=None, device_enable_mask=0,
+                                          pc_auto_mode=False, cleaning_mode=False, cleaning_returning=False, cleaning_return_complete=False, cleaning_error="", mode_request_id=0)
         try:
             self._runtime.start_pipeline()
         except Exception as exc:
@@ -135,7 +144,9 @@ class ControlCenter:
         status = "停止失败" if live_workers else ("启动失败" if self._startup_failed else ("停止完成" if not errors else "停止完成（有告警）"))
         self._state = self._replace_state(stopping=live_workers, chain_status=status, alarms=tuple(dict.fromkeys(self._state.alarms + self._local_alarms)))
         if not live_workers:
-            self._state = self._replace_state(points=None, boxes=None, task=TaskState(), lidars=getattr(self._runtime, "configured_lidars", ()), base=BaseState())
+            self._state = self._replace_state(points=None, boxes=None, task=TaskState(), lidars=getattr(self._runtime, "configured_lidars", ()), base=BaseState(),
+                                              device_enable_mask=0, pc_auto_mode=False, cleaning_mode=False, cleaning_returning=False, cleaning_return_complete=False,
+                                              cleaning_error="", plc_connection_generation=None)
         for error in errors:
             self._state = self._state.with_log(LogEvent(level="ERROR", message=str(error), source="shutdown"))
 
@@ -152,7 +163,8 @@ class ControlCenter:
         data = self._runtime.poll() or {}
         allowed = {"chain_position", "chain_status", "chain_speed", "chain_speed_mm_s", "device_enable_mask", "pc_auto_mode", "all_devices_safe",
                    "points", "boxes", "devices", "task", "alarms", "lidars", "manual_chain_control", "chain_stopped", "plc_connection_generation",
-                   "manual_chain_set_speed", "manual_chain_sent_speed", "base"}
+                   "manual_chain_set_speed", "manual_chain_sent_speed", "base", "mode_request_id",
+                   "cleaning_mode", "cleaning_returning", "cleaning_return_complete", "cleaning_error"}
         changes = {key: value for key, value in data.items() if key in allowed}
         if "updated" in data:
             if not data["updated"]:
@@ -188,28 +200,68 @@ class ControlCenter:
         if self.running and self._send_control is not None:
             self._send_control({"lidar_scan_speed": speed})
 
-    def set_device_enable_mask(self, mask: int) -> None:
-        if type(mask) is not int or not 0 <= mask <= DEVICE_ENABLE_MASK:
-            raise ValueError(f"设备使能位必须为 0～{DEVICE_ENABLE_MASK} 的整数")
+    def _device_sender(self) -> Callable[[dict[str, Any]], None]:
         if not self.running or self.stopping or self.preview_mode:
             raise RuntimeError("请先启动 PLC 通讯")
-        if not any(d.name == "PLC" and d.online for d in self._state.devices):
+        if self._state.plc_connection_generation is None or not any(d.name == "PLC" and d.online for d in self._state.devices):
             raise RuntimeError("PLC 未连接")
         if self._send_control is None:
             raise RuntimeError("设备控制未接入")
-        mask = mask if mask & 1 else 0
+        if self.mode_pending:
+            raise RuntimeError("请等待模式切换确认")
         if self._state.base.exclusive or self.base_mode_pending:
             raise RuntimeError(self._state.base.message if self._state.base.finished else "请先关闭设备底座调整")
+        return self._send_control
+
+    def _request_mode(self, key: str, enabled: bool) -> int:
+        send = self._device_sender()
+        state = self._state
+        if type(enabled) is not bool:
+            raise ValueError("模式开关必须为布尔值")
+        request_id = max(self._mode_request_id, state.mode_request_id) + 1
+        send({key: enabled, "mode_request_id": request_id, "plc_generation": state.plc_connection_generation, "requested_at": time.monotonic()})
+        self._mode_request_id = request_id
+        self._mode_generation = state.plc_connection_generation
+        return request_id
+
+    def set_pc_auto_mode(self, enabled: bool) -> int:
+        if not enabled and (self._state.device_enable_mask & 1 or self._state.cleaning_mode):
+            raise RuntimeError("请先关闭清理模式和设备总使能")
+        return self._request_mode("pc_auto_mode", enabled)
+
+    def _require_master_and_stopped_chain(self) -> None:
+        if not self._state.pc_auto_mode or not self._state.device_enable_mask & 1:
+            raise RuntimeError("请在自动模式下开启设备总使能")
+        if not self._state.chain_stop_confirmed:
+            raise RuntimeError("请先停止链条，等待停止反馈")
+
+    def set_cleaning_mode(self, enabled: bool) -> int:
+        state = self._state
+        if state.cleaning_returning:
+            raise RuntimeError("请等待清理模式的 X 轴收回并停稳")
+        if enabled:
+            self._require_master_and_stopped_chain()
+            if state.cleaning_error:
+                raise RuntimeError(state.cleaning_error)
+        return self._request_mode("cleaning_mode", enabled)
+
+    def set_device_enable_mask(self, mask: int) -> None:
+        if type(mask) is not int or not 0 <= mask <= DEVICE_ENABLE_MASK:
+            raise ValueError(f"设备使能位必须为 0～{DEVICE_ENABLE_MASK} 的整数")
+        send = self._device_sender()
+        mask = mask if mask & 1 else 0
+        if self._state.cleaning_mode:
+            raise RuntimeError("请先关闭清理模式")
         validate_enable_transition(self._state.device_enable_mask, mask, self._state.pc_auto_mode, self._state.all_devices_safe)
-        self._send_control({"device_enable_mask": mask})
+        send({"device_enable_mask": mask, "plc_generation": self._state.plc_connection_generation})
         self._state = self._replace_state(device_enable_mask=mask)
 
     def set_manual_chain_control(self, action: str, speed: int = 0) -> None:
         state = self._state
         if not self.running or self.stopping or self.preview_mode or self._send_control is None or state.plc_connection_generation is None:
             raise RuntimeError("请先启动 PLC 通讯")
-        if (state.base.exclusive or self.base_mode_pending) and action not in ("stop", "close"):
-            raise RuntimeError(state.base.message if state.base.finished else "底座调整期间不能操作链条")
+        if action != "stop" and (state.base.exclusive or self.base_mode_pending or state.cleaning_mode or self.mode_pending):
+            raise RuntimeError(state.base.message if state.base.finished else "清理、底座调整或模式切换期间链条只允许停止")
         self._send_control({"manual_chain_action": action, "manual_chain_speed": speed, "plc_generation": state.plc_connection_generation})
 
     def set_base_adjustment(self, enabled: bool) -> int:
@@ -220,8 +272,10 @@ class ControlCenter:
             raise RuntimeError("底座调整需要实时激光采集")
         if state.base.finished:
             raise RuntimeError(state.base.message)
-        if enabled and (state.pc_auto_mode is not True or not state.device_enable_mask & 1):
-            raise RuntimeError("请确认 PLC 处于 PC 自动模式，并开启设备总使能")
+        if enabled and (state.cleaning_mode or self.mode_pending):
+            raise RuntimeError("请先关闭清理模式并等待模式切换确认")
+        if enabled:
+            self._require_master_and_stopped_chain()
         request_id = max(self._base_mode_request_id, state.base.mode_request_id) + 1
         self._send_control({"base_adjustment": enabled, "base_mode_request_id": request_id, "plc_generation": state.plc_connection_generation, "requested_at": time.monotonic()})
         self._base_mode_request_id = request_id

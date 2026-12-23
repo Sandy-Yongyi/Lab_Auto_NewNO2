@@ -18,7 +18,7 @@ class BaseLidarWindowTests(unittest.TestCase):
         lidar.lidar_manager = Mock()
         sensor = lidar.lidar_manager.get_lidar.return_value
         sensor.scan.return_value = (Mock(), 0, False)
-        for mask in (1, BASE_ENABLE_MASK, BASE_ENABLE_MASK, 1):
+        for mask in (511, BASE_ENABLE_MASK, BASE_ENABLE_MASK, 511):
             plc.device_enable_mask = mask
             plc._publish_chain_state(0, 0, "stopped")
             lidar._update_pulse_data()

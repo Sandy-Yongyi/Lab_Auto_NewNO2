@@ -13,7 +13,7 @@ class MotionXNSidePlanning:
         config_dir = os.path.join(os.getcwd(), "model", "tomls")
         self.spray_cfg = spray_cfg if spray_cfg is not None else TomlLoader.load(os.path.join(config_dir, "SprayConfig.toml"))
         self.process_cfg = process_cfg if process_cfg is not None else TomlLoader.load(os.path.join(config_dir, "ProcessConfig.toml"))
-        self.spray_pos_tolerance = int(self.spray_cfg.get("spray_pos_tolerance", 10) or 10)
+        self.spray_pos_tolerance = int(self.spray_cfg.get("spray_pos_tolerance", 10))
         self.rect_threshold = int(self.spray_cfg.get("rect_threshold", 100) or 100)
         self.flat_handoff_distance = max(0, int(self.spray_cfg.get("xn_side_flat_handoff_distance", 500)))
         self.side_back_end_face_enabled = self._normalize_enabled_flag(self.spray_cfg.get("side_back_end_face_enabled", 1))

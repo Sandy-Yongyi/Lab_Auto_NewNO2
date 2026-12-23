@@ -28,7 +28,7 @@ class MotionInUpPlanning:
         self.process_cfg = TomlLoader.load(os.path.join(os.getcwd(), "model", "tomls", "ProcessConfig.toml"))
         self.motion_to_target = MotionToTarget()
         self.motion_util = MotionUtil()
-        self.spray_pos_tolerance = int(self.spray_cfg.get("spray_pos_tolerance", 10) or 10)
+        self.spray_pos_tolerance = int(self.spray_cfg.get("spray_pos_tolerance", 10))
         self.x_pre_distance = int(self.spray_cfg.get("x_pre_distance", 30) or 30)
         self.x_range = int(self.process_cfg.get("x_range", 300) or 300)
         self.y_range = int(self.process_cfg.get("y_range", 300) or 300)

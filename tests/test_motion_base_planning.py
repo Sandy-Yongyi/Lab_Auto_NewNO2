@@ -14,6 +14,7 @@ from model.MovingFrameData import ReceiveMovingFrameData, SendMovingFrameData
 from model.motionplan.BasePositionConfig import DEFAULT_BASE_TIMEOUT_S, MAX_BASE_TIMEOUT_S, base_pairs, constrain_spray_strokes, save_base_positions
 from model.motionplan.MotionBasePlanning import BASE_ENABLE_MASK
 from model.motionplan.continuous_bidirectional.ContinuousLidarScan import ContinuousLidarScan
+from model.motionplan.motionutil.DeviceEnableHelper import AUTO_MODE_BIT
 from model.motionplan.motionutil.MachineAxisMap import get_axis_map, get_axis_position_limits
 from model.utils.QueueUtil import DropOldestQueue
 from model.utils.StrategyUtil import STRATEGY_CODE_MAP
@@ -35,7 +36,8 @@ class BasePlanningTests(unittest.TestCase):
         proc.machine_config = TomlLoader.load(proc.machine_config_path)
         proc._initialize_device_runtime_state(False)
         proc.plc_connected = True
-        proc.plc_data = ReceiveMovingFrameData(Status=3, HeartBeat=591)
+        proc.plc_data = ReceiveMovingFrameData(Status=1, Operate=-32768, HeartBeat=591)
+        proc.pc_auto_mode = True
         proc.device_enable_mask = 1
         proc.lidar_status_queue = DropOldestQueue(1)
         proc.lidar_occlusion_counts[2] = 10
@@ -99,7 +101,7 @@ class BasePlanningTests(unittest.TestCase):
                             axes[index].Pos = index + 5
                 self.assertEqual(24, len(expected))
                 frame = self.set_mode(proc, True)
-                self.assertEqual((511, 511), (proc.device_enable_mask, frame.Operate))
+                self.assertEqual((1, 1), (proc.device_enable_mask, frame.Operate))
                 self.assertEqual("preparing", proc.base_planner.state.stage)
                 self.check_frame(proc, proc._axis_to_moving_frame(), expected)
                 self.check_frame(proc, self.submit(proc))
@@ -200,7 +202,7 @@ class BasePlanningTests(unittest.TestCase):
                     else:
                         frame = proc._axis_to_moving_frame()
                         self.check_frame(proc, frame)
-                        self.assertEqual((1, 0), (frame.Status, frame.Operate))
+                        self.assertEqual((1, AUTO_MODE_BIT), (frame.Status, frame.Operate))
                         self.assertEqual("blocked", proc.base_planner.state.stage)
                     self.assertIn("工件", proc.base_planner.state.message)
                     self.check_frame(proc, self.submit(proc))
@@ -244,7 +246,7 @@ class BasePlanningTests(unittest.TestCase):
                         {"targets": ((100, 80), (200,), (300, 500))}, {"targets": ((100, 80), (200, False), (300, 500))}, {"targets": ((100, 80), (200, 150), (300, 5001))}):
             with self.subTest(changes=changes):
                 frame = self.submit(proc, **changes)
-                self.assertEqual(BASE_ENABLE_MASK, frame.Operate)
+                self.assertEqual(AUTO_MODE_BIT | BASE_ENABLE_MASK, frame.Operate)
                 self.check_frame(proc, frame)
                 self.assertEqual("rejected", planner.state.stage)
                 self.check_frame(proc, proc._axis_to_moving_frame())
@@ -282,7 +284,7 @@ class BasePlanningTests(unittest.TestCase):
                 axes[4].Pos = -36
                 self.assertEqual("", proc.base_planner.snapshot(proc).ready_error)
                 frame = self.submit(proc, (1000, 1000, 1200))
-                self.assertEqual(0x1FF, frame.Operate)
+                self.assertEqual(AUTO_MODE_BIT | BASE_ENABLE_MASK, frame.Operate)
                 self.assertEqual(((1000, 1000), (1000, 1000), (1200, 1200)), proc.base_planner.state.targets)
                 self.check_frame(proc, frame, {30: (1200, 100), 69: (1200, 100)})
                 axes[30].Pos = 1200
@@ -347,6 +349,32 @@ class BasePlanningTests(unittest.TestCase):
         for pair, positions, strokes in zip(base_pairs(TomlLoader.load(self.path)), targets, ((1500, 0), (1500, 100), (1000, 4700))):
             self.assertEqual(positions, tuple(device["safe_pos"][0] for device in pair))
             self.assertEqual(strokes, tuple(device["max_limit_pos"][0] for device in pair))
+
+    def test_x_tolerance_applies_to_preparation_confirmation_and_z_motion_in_all_modes(self):
+        for code in STRATEGY_CODE_MAP:
+            with self.subTest(code=code):
+                proc = self.make_process(code, adjusting=False)
+                proc.runtime_spray_config["spray_pos_tolerance"] = 7
+                proc.machine_config["7"]["safe_pos"][1] = 50
+                TomlLoader.save(proc.machine_config, self.path)
+                axis = proc.plc_data.AxisList[77]
+                axis.Pos = 42
+                self.set_mode(proc, True)
+                self.check_frame(proc, proc._axis_to_moving_frame(), {77: (50, 500)})
+                axis.Pos, axis.Speed = 43, 1
+                proc._axis_to_moving_frame()
+                self.assertEqual("preparing", proc.base_planner.state.stage)
+                axis.Speed = 0
+                self.check_frame(proc, proc._axis_to_moving_frame())
+                self.assertEqual("ready", proc.base_planner.state.stage)
+                self.assertEqual("", proc.base_planner.snapshot(proc).ready_error)
+                axis.Pos = 57
+                self.check_frame(proc, self.submit(proc), {30: (300, 100), 69: (300, 100)})
+                self.check_frame(proc, proc._axis_to_moving_frame(), {30: (300, 100), 69: (300, 100)})
+                axis.Pos = 58
+                self.check_frame(proc, proc._axis_to_moving_frame())
+                self.assertEqual("failed", proc.base_planner.state.stage)
+                self.assertIn("安全位置", proc.base_planner.state.message)
 
     def test_z_tolerance_waits_for_settled_feedback_and_saves_measured_gaps_in_all_modes(self):
         targets = ((500, 100), (2000, 1000), (3000, 2500))
@@ -445,7 +473,7 @@ class BasePlanningTests(unittest.TestCase):
         for targets, blocked in ((((400, 350), (500, 400), (850, 450)), "左侧需先移动内翻转"), (((400, 120), (950, 150), (1000, 250)), "右侧需先移动内翻转")):
             with self.subTest(targets=targets):
                 frame = self.submit(proc, targets)
-                self.assertEqual(BASE_ENABLE_MASK, frame.Operate)
+                self.assertEqual(AUTO_MODE_BIT | BASE_ENABLE_MASK, frame.Operate)
                 self.check_frame(proc, frame)
                 self.assertEqual("rejected", proc.base_planner.state.stage)
                 self.assertFalse(proc.base_planner.state.locked)
@@ -488,7 +516,7 @@ class BasePlanningTests(unittest.TestCase):
             self.assertEqual(((12, -13), (24, None), (None, -37)), state.speeds)
             self.assertEqual(((0, 0),) * 3, state.positions)
 
-    def test_all_x_feedback_including_both_xy_machines_and_all_eight_enables_are_required(self):
+    def test_all_x_feedback_including_both_xy_machines_and_only_master_enable_are_required(self):
         proc = self.make_process()
         for cfg in proc.machine_config.values():
             for name, index in get_axis_map(cfg["type"], cfg["install_orietation"]).items():
@@ -509,7 +537,7 @@ class BasePlanningTests(unittest.TestCase):
             proc = self.make_process(code)
             messages = []
             for enabled in (True, False):
-                proc.device_enable_mask = BASE_ENABLE_MASK if enabled else 1
+                proc.device_enable_mask = BASE_ENABLE_MASK if enabled else 511
                 if code == 3:
                     proc._publish_continuous_scan_state()
                 else:
@@ -530,8 +558,11 @@ class BasePlanningTests(unittest.TestCase):
         for changes in ({"plc_generation": 2}, {"requested_at": time.monotonic() - 10}, {"targets": (5, 1, 5001)}, {"targets": (1, True, 3)}, {"targets": (100, 0, 0)}):
             self.check_frame(proc, self.submit(proc, **changes))
             self.assertEqual("rejected", proc.base_planner.state.stage)
-        for field, value in (("Status", 2), ("Status", 1), ("Operate", -32768), ("ChainSpeed", 40)):
+        for field, value in (("Status", 2), ("ChainSpeed", 40)):
             with patch.object(proc.plc_data, field, value):
+                self.check_frame(proc, self.submit(proc))
+        for field, value in (("pc_auto_mode", False), ("cleaning_mode", True)):
+            with patch.object(proc, field, value):
                 self.check_frame(proc, self.submit(proc))
         with patch.object(proc.plc_data, "AxisList", [*proc.plc_data.AxisList[:77], None]):
             self.check_frame(proc, self.submit(proc))
@@ -702,7 +733,7 @@ class BasePlanningTests(unittest.TestCase):
                 axes[30].Pos = axes[69].Pos = 300
                 proc._axis_to_moving_frame()
                 if fault == "enable":
-                    proc.device_enable_mask = 1
+                    proc.device_enable_mask = 0
                 elif fault == "x":
                     axes[77].Speed = 2
                 elif fault == "lidar":
@@ -752,7 +783,7 @@ class BasePlanningTests(unittest.TestCase):
                 self.set_mode(proc, True)
                 self.assertEqual("ready", proc.base_planner.state.stage, proc.base_planner.state.message)
                 self.assertEqual(731, proc.base_planner._move_timeout_s)
-                self.assertEqual(7, proc.base_planner._z_tolerance)
+                self.assertEqual(7, proc.base_planner.state.position_tolerance)
 
     def test_invalid_z_tolerance_blocks_entry_before_any_motion(self):
         proc = self.make_process(adjusting=False)
@@ -865,18 +896,22 @@ class BasePlanningTests(unittest.TestCase):
             self.assertEqual(mode_id, state.base.mode_request_id)
             self.assertFalse(center.base_mode_pending)
             self.assertEqual(enabled, state.base.adjusting)
-            self.assertEqual(511 if enabled else 1, state.device_enable_mask)
+            self.assertEqual(1, state.device_enable_mask)
+            self.assertEqual(5 if enabled else 0, state.manual_chain_control)
             if enabled:
                 with self.assertRaises(RuntimeError):
                     center.set_device_enable_mask(511)
                 with self.assertRaises(RuntimeError):
                     center.set_manual_chain_control("forward")
+                with self.assertRaises(RuntimeError):
+                    center.set_manual_chain_control("close")
         self.assertTrue(proc.control_queue.empty())
         request_id = center.move_bases(targets)
         self.assertEqual(1, request_id)
         proc._update_enable_value()
         frame = proc._axis_to_moving_frame()
         self.check_frame(proc, frame, {30: (300, 100), 69: (180, 100)})
+        self.assertEqual((AUTO_MODE_BIT | 1, 5, 0), (frame.Operate, frame.ChainControl, frame.ChainSpeed))
         proc.base_planner.record_sent(frame)
         self.assertEqual(600, proc.base_planner._move_timeout_s)
         proc.plc_data.AxisList[30].Speed, proc.plc_data.AxisList[69].Speed = 33, 64
