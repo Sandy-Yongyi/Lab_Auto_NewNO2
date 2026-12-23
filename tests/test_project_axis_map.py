@@ -22,7 +22,7 @@ class ProjectAxisMapTests(unittest.TestCase):
                 self.assertEqual(expected, axes[index].Pos)
 
     def test_all_strategies_match_plc_axis_slots(self):
-        expected_starts = (0, 5, 30, 37, 39, 44, 69, 76)
+        expected_starts = (0, 5, 30, 37, 40, 45, 70, 77)
         paths = sorted(Path("model/tomls").glob("MachineConfig[123].toml"))
         self.assertEqual(3, len(paths))
         for path in paths:
@@ -56,14 +56,16 @@ class ProjectAxisMapTests(unittest.TestCase):
             commands = {name: AxisData(Pos=-30000 if name.startswith("r") else 30000, Speed=30000, Status=3) for name in cfg["axis_type"]}
             apply_to_axis_list(commands, cfg, frame.AxisList)
 
-        expected_half = [(0, 250), (1200, 500), (1500, 500), (-180, 150), (-180, 150)]
-        expected_half += [(0, 250), *([(1200, 500), (1500, 500), (-180, 150)] * 8)]
-        expected_half += [(5000, 250), *([(1200, 500), (1500, 500), (-180, 150)] * 2)]
-        expected_half += [(1500, 500), (1200, 500)]
+        expected = []
+        for sn in range(8):
+            cfg = devices[str(sn)]
+            for name in cfg["axis_type"]:
+                low, high = get_axis_position_limits(cfg, name)
+                expected.append((low if name.startswith("r") else high, get_axis_speed_limit(cfg, name)))
         raw = frame.to_bytes()
-        self.assertEqual(498, len(raw))
+        self.assertEqual(510, len(raw))
         decoded, _ = SendMovingFrameData.from_bytes(raw)
-        self.assertEqual(expected_half * 2, [(axis.Pos, axis.Speed) for axis in decoded.AxisList])
+        self.assertEqual(expected, [(axis.Pos, axis.Speed) for axis in decoded.AxisList])
         self.assertTrue(all(axis.Status == 3 for axis in decoded.AxisList))
 
     def test_missing_limit_leaves_device_axes_untouched(self):

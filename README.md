@@ -24,7 +24,7 @@
 
 ## 当前版本与采集更新
 
-本仓库源码中的 `acquisition_sdk.__version__` 为 `0.2.4`，`SDK_API_VERSION` 为 `1`。各项目使用自己的 PLC 报文，本仓库使用下文的 498 字节协议。
+本仓库源码中的 `acquisition_sdk.__version__` 为 `0.2.4`，`SDK_API_VERSION` 为 `1`。各项目使用自己的 PLC 报文，本仓库使用下文的 510 字节协议。
 
 - v0.2.1 增加 `[queue_limits]` 队列容量配置，修复 TXT 回放的首帧、重连、空帧合并及位置对齐，并防止实时逐帧采集留存旧 FIFO 的点云。
 - 保留完整 PLC 轴状态日志及现有轮转。可用 `tools/monitor_runtime.py` 离线查看使用方法，并在现场采集运行进程的内存报告。设备长跑仍待现场验证。
@@ -269,7 +269,7 @@ view/                             # Qt 界面、授权和 OpenGL 点云视图
 
 ## PLC 报文字段
 
-报文源码为 [MovingFrameData.py](model/MovingFrameData.py)。发送和接收均为 **498 字节**载荷，采用大端序。帧头和帧尾分别为四字节 `02` 和四字节 `03`。表中偏移从载荷第 0 字节开始。
+报文源码为 [MovingFrameData.py](model/MovingFrameData.py)。发送和接收均为 **510 字节**载荷，采用大端序。帧头和帧尾分别为四字节 `02` 和四字节 `03`。表中偏移从载荷第 0 字节开始。
 
 发送字段顺序：
 
@@ -281,7 +281,7 @@ view/                             # Qt 界面、授权和 OpenGL 点云视图
 | `HeartBeat` | Int16 | 8 | 心跳 |
 | `Status` | Int16 | 10 | bit0 表示粉房有工件数据 |
 | `LidarList` | 9 × Int16 | 12 | 每台激光的 `OcclPointCount` |
-| `AxisList` | 78 × AxisData | 30 | 每轴依次为 `Pos`、`Speed`、`Status`，各为 Int16 |
+| `AxisList` | 80 × AxisData | 30 | 每轴依次为 `Pos`、`Speed`、`Status`，各为 Int16 |
 
 清理伸出时发送 `Operate = 0xC001`。退出清理、收回 X 轴时清除 bit15，发送 `0x4001`。底座调整也使用 `0x4001`。这些动作均保留自动模式和总使能，bit1～8 全部为 0。链条锁定期间，`ChainControl` 的 bit0 为 1、bit1 为 0，`ChainSpeed` 为 0。
 
@@ -318,7 +318,7 @@ acquisition_sdk/_internal/pointcloud   # 5，包含 PointsFileUtil
 
 代码规范见 [AGENTS.md](AGENTS.md) 和 [.flake8](.flake8)。满足行长及其他检查规则的语句保持单行。类型检查使用项目实际 Python 环境。
 
-核对清理和底座指令时，按 [MachineAxisMap.py](model/motionplan/motionutil/MachineAxisMap.py) 检查全部 78 个轴槽。`AxisList` 左侧内翻转轴占 0～4，侧面云雀占 5～29，顶底云雀占 30～36，伺服二维占 37～38。右侧对应下标均加 39。
+核对清理和底座指令时，按 [MachineAxisMap.py](model/motionplan/motionutil/MachineAxisMap.py) 检查全部 80 个轴槽。`AxisList` 左侧内翻转轴占 0～4，侧面云雀占 5～29，顶底云雀占 30～36，伺服二维按 Y、X、R 占 37～39。右侧对应下标均加 40，伺服二维占 77～79。
 
 旧项目的 xn_rotate、z_2d_lift 及激光运动轴映射已移除；本项目没有分配 PLC 激光运动轴，第三策略扫描轴流程需另行适配，不能沿用旧项目的 18–21 轴。旧部署测试仍依赖已不存在的配置字段；自动测试、部署自检都不能替代设备联调和 EXE 验收。
 

@@ -1,4 +1,4 @@
-"""本项目收发共用的 78 轴映射，按设备 SN 和配置中的 axis_type 排列。"""
+"""本项目收发共用的 80 轴映射，按设备 SN 和配置中的 axis_type 排列。"""
 
 from model.utils.LoggerUtil import logger
 from model.motionplan.motionutil.MotionUtil import MotionUtil
@@ -37,22 +37,22 @@ AXIS_LIMIT_KEY: dict[str, dict[str, int]] = {
     "in_rotate": {"z": 0, "y": 1, "x": 2, "r1": 3, "r2": 4},
     "xn_side": {"z": 0, "y": 1, "x": 2, "r": 3},
     "xn_updown": {"z": 0, "y": 1, "x": 2, "r": 3},
-    "H2D_XYservo": {"y": 0, "x": 1},
+    "H2D_XYservo": {"y": 0, "x": 1, "r": 2},
 }
 
 
 SIDE_AXES = ("z", *(f"{axis}{gun}" for gun in range(1, 9) for axis in "yxr"))
 MACHINE_AXIS_MAP = {
-    kind: {side: dict(zip(axes, range(start + offset, start + offset + len(axes)))) for side, offset in (("left", 0), ("right", 39))}
+    kind: {side: dict(zip(axes, range(start + offset, start + offset + len(axes)))) for side, offset in (("left", 0), ("right", 40))}
     for kind, start, axes in (
         ("in_rotate", 0, ("z", "y", "x", "r1", "r2")),
         ("xn_side", 5, SIDE_AXES),
         ("xn_updown", 30, SIDE_AXES[:7]),
-        ("H2D_XYservo", 37, ("y", "x")),
+        ("H2D_XYservo", 37, ("y", "x", "r")),
     )
 }
 
-# 九个激光字段在独立的 LidarList 中，78 个 AxisList 槽位均属于喷涂设备。
+# 九个激光字段在独立的 LidarList 中，80 个 AxisList 槽位均属于喷涂设备。
 LIDAR_AXIS_MAP: dict[str, int] = {}
 
 

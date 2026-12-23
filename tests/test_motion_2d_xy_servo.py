@@ -8,9 +8,10 @@ from model.MovingFrameData import ReceiveMovingFrameData
 
 class XYServoTests(unittest.TestCase):
     def setUp(self):
-        self.config = dict(sn=2, type="H2D_XYservo", install_orietation="left", z_position=2000, x_position=0, origin_pos=[0], spray_num=3, spray_radius=500, axis_type=["y", "x"],
+        self.config = dict(sn=2, type="H2D_XYservo", install_orietation="left", z_position=2000, x_position=0, origin_pos=[0], spray_num=3, spray_radius=500,
+                           axis_type=["y", "x", "r"],
                            out_z_front_offset=50, out_z_after_offset=50, out_up_y_offset=100, out_down_y_offset=50, out_front_x_offset=50, x_pos_speed=400,
-                           y_recip_speed=200, min_limit_pos=[0, 0], max_limit_pos=[600, 750], max_limit_speed=[300, 500], safe_pos=[0, 0])
+                           y_recip_speed=200, min_limit_pos=[0, 0, -180], max_limit_pos=[600, 750, 180], max_limit_speed=[300, 500, 150], safe_pos=[0, 0, 0])
         self.frames = [AxisFrameData() for _ in range(400)]
         self.queues = SimpleNamespace(frame_stack={"left": self.frames, "right": self.frames})
         self.plc = ReceiveMovingFrameData()
@@ -83,7 +84,7 @@ class XYServoTests(unittest.TestCase):
         self.assertEqual((500, 400), (commands["y"].Pos, commands["x"].Pos))
 
     def test_single_gun_continues_reciprocating_when_y_window_drops(self):
-        self.config.update(spray_num=1, out_up_y_offset=0, out_down_y_offset=0, max_limit_pos=[1500, 750])
+        self.config.update(spray_num=1, out_up_y_offset=0, out_down_y_offset=0, max_limit_pos=[1500, 750, 180])
         self.put(200, 700)
         self.put(201, 1000)
         self.plc.AxisList[37].Pos = 700
@@ -107,7 +108,7 @@ class XYServoTests(unittest.TestCase):
     def test_position_and_speed_limits_and_right_side_mapping(self):
         self.config.update(sn=5, install_orietation="right", x_pos_speed=1000, y_recip_speed=1000, out_up_y_offset=1000, out_down_y_offset=1000)
         self.put(200, 200, 2000)
-        self.plc.AxisList[76].Pos = 600
+        self.plc.AxisList[77].Pos = 600
         commands, _ = self.planner.auto_xy_servo_move(self.config, {}, self.plc, self.queues)
         self.assertEqual((0, 300, 750, 500), (commands["y"].Pos, commands["y"].Speed, commands["x"].Pos, commands["x"].Speed))
 
@@ -181,11 +182,11 @@ class XYServoTests(unittest.TestCase):
         self.put(250)
         planner, proc = self.make_runtime()
         frame = planner.build_moving_frame(proc)
-        self.assertEqual((7, 7), (frame.AxisList[38].Status, frame.AxisList[77].Status))
-        self.assertEqual((200, 200), (frame.AxisList[37].Speed, frame.AxisList[76].Speed))
+        self.assertEqual((7, 7), (frame.AxisList[38].Status, frame.AxisList[78].Status))
+        self.assertEqual((200, 200), (frame.AxisList[37].Speed, frame.AxisList[77].Speed))
         self.assertEqual((0, 0), (frame.ChainControl, frame.ChainSpeed))
         restored, _ = type(frame).from_bytes(frame.to_bytes())
-        self.assertEqual((7, 7), (restored.AxisList[38].Status, restored.AxisList[77].Status))
+        self.assertEqual((7, 7), (restored.AxisList[38].Status, restored.AxisList[78].Status))
         self.assertEqual(0x0001, restored.Status & 0xFFFF)
 
     def test_reserved_status_bit_does_not_trigger_servo_alarm(self):
@@ -193,7 +194,7 @@ class XYServoTests(unittest.TestCase):
         planner, proc = self.make_runtime()
         proc.plc_data.Status = 3
         frame = planner.build_moving_frame(proc)
-        self.assertEqual((2, 2), (frame.AxisList[38].Status, frame.AxisList[77].Status))
+        self.assertEqual((2, 2), (frame.AxisList[38].Status, frame.AxisList[78].Status))
 
     def test_disabled_and_fault_paths_clear_guns(self):
         self.put(200)
@@ -209,14 +210,14 @@ class XYServoTests(unittest.TestCase):
                 else:
                     proc.raw_data_timeout_active = True
                 frame = planner.build_moving_frame(proc)
-                self.assertEqual((0, 0), (frame.AxisList[38].Status, frame.AxisList[77].Status))
+                self.assertEqual((0, 0), (frame.AxisList[38].Status, frame.AxisList[78].Status))
 
     def test_planner_uses_ui_request_and_not_plc_device_bits(self):
         self.put(200)
         planner, proc = self.make_runtime()
         proc.device_enable_mask = 1 | (1 << 6)
         frame = planner.build_moving_frame(proc)
-        self.assertEqual((0, 2), (frame.AxisList[38].Status, frame.AxisList[77].Status))
+        self.assertEqual((0, 2), (frame.AxisList[38].Status, frame.AxisList[78].Status))
         proc.device_enable_mask = 0
         frame = planner.build_moving_frame(proc)
-        self.assertEqual((0, 0), (frame.AxisList[38].Status, frame.AxisList[77].Status))
+        self.assertEqual((0, 0), (frame.AxisList[38].Status, frame.AxisList[78].Status))

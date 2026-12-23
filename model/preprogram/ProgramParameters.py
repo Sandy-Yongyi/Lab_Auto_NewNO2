@@ -87,6 +87,21 @@ class ProgramParameters:
         steps = [{"step_number": number, "inputs": inputs.copy(), "buttons": self.buttons.copy()} for number in range(1, STEP_COUNT + 1)]
         return {"common": common, "steps": steps}
 
+    def with_legacy_rotation_defaults(self, program: Program) -> Program:
+        """旧版伺服二维程序没有 R 轴，读取时补齐静态安全角度。"""
+        if tuple(self.groups) != ("x", "y", "r") or self.groups["r"] != ["r"]:
+            return program
+        common, steps = program.get("common"), program.get("steps")
+        rotation_common = {"r_standby_position", "r_locate_speed"}
+        rotation_inputs = {"R_start", "R_end", "speed_r", "r_repeat_count"}
+        if not isinstance(common, dict) or set(common) != self.common.keys() - rotation_common or not isinstance(steps, list):
+            return program
+        if not all(isinstance(step, dict) and isinstance(step.get("inputs"), dict) and set(step["inputs"]) == self.inputs.keys() - rotation_inputs for step in steps):
+            return program
+        new_common = {**common, **{key: self.common[key].default for key in rotation_common}}
+        defaults = {key: self.inputs[key].default for key in rotation_inputs}
+        return {**program, "common": new_common, "steps": [{**step, "inputs": {**step["inputs"], **defaults}} for step in steps]}
+
     def check_structure(self, program: Program) -> None:
         """先核对轴表和步骤，限位调整后仍可打开原轨迹并修正数值。"""
         if program["common"].keys() != self.common.keys():
@@ -125,6 +140,7 @@ class ProgramParameters:
                 raise ParameterError(number, f"speed_{prefix}", f"{prefix.upper()} 轴需要运动，往复速度必须大于 0")
 
     def validated(self, program: Program) -> Program:
+        program = self.with_legacy_rotation_defaults(program)
         self.check_structure(program)
         common = self._numbers(self.common, program["common"], 0)
         steps = []

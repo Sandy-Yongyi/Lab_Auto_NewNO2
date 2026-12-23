@@ -108,7 +108,8 @@ class MotionXYFlatPlanning:
         params = {**machine_cfg, **runtime_cfg}
         axes = get_axis_map(machine_cfg["type"], side)
         x_pos, y_pos = read_axis_position(plc_data, axes["x"]), read_axis_position(plc_data, axes["y"])
-        feedback = x_pos is not None and y_pos is not None and bool((getattr(plc_data, "Status", 0) or 0) & 1)
+        r_pos = read_axis_position(plc_data, axes["r"])
+        feedback = x_pos is not None and y_pos is not None and r_pos is not None and bool((getattr(plc_data, "Status", 0) or 0) & 1)
         forward = getattr(plc_data, "ChainStatus", None) == "moving_forward" and (getattr(plc_data, "ChainSpeed", 0) or 0) > 0
         if block is not None and not state.returning:
             try:
@@ -123,7 +124,9 @@ class MotionXYFlatPlanning:
                         state.started = False
                     return self.motion_to_target.hold_current_position(machine_cfg, plc_data), False, False
                 elif approach:
-                    return self._scan(machine_cfg, params, state, x_pos, y_pos, in_window)
+                    commands, done, stop = self._scan(machine_cfg, params, state, x_pos, y_pos, in_window)
+                    commands["r"] = build_limited_axis_command(machine_cfg, "r", AxisData(r_pos))
+                    return commands, done, stop
                 else:
                     state.stage = "等待工件"
                     state.started = False

@@ -83,15 +83,20 @@ class PreprogramPipelineTests(unittest.TestCase):
         return {index for index, axis in enumerate(frame.AxisList) if axis.Status}
 
     def test_one_match_selects_eight_independent_programs_and_serializes_all_axis_slots(self):
+        self.programs[3][3]["steps"][0]["inputs"]["R_end"] = 30
+        self.programs[7][3]["steps"][0]["inputs"]["R_end"] = -40
         self.start()
         self.partition()
         frame = self.spray()
         self.processor._partition_points.assert_called_once()
         decoded, _ = SendMovingFrameData.from_bytes(frame.to_bytes())
-        self.assertEqual(78, len(decoded.AxisList))
+        self.assertEqual(80, len(decoded.AxisList))
+        self.assertEqual(510, len(frame.to_bytes()))
+        self.assertEqual((30, -40), (decoded.AxisList[39].Pos, decoded.AxisList[79].Pos))
+        self.assertEqual((0, 0), (decoded.AxisList[39].Status, decoded.AxisList[79].Status))
         self.assertEqual(101, decoded.HeartBeat)
         self.assertEqual(0x41FF, decoded.Operate)
-        self.assertEqual({2, 7, 32, 38, 41, 46, 71, 77}, self.active(decoded))
+        self.assertEqual({2, 7, 32, 38, 42, 47, 72, 78}, self.active(decoded))
         for sn, index in enumerate(sorted(self.active(decoded))):
             self.assertEqual(100 + sn, decoded.AxisList[index].Pos)
         task = build_task_summary(self.plc)
@@ -99,7 +104,7 @@ class PreprogramPipelineTests(unittest.TestCase):
         self.assertEqual(8, task.stage.count("序号 3"))
         self.plc.device_enable_mask &= ~(1 << 2)
         self.assertNotIn(7, self.active(self.spray()))
-        self.assertIn(46, self.active(self.spray()))
+        self.assertIn(47, self.active(self.spray()))
 
     def test_only_true_unmatched_workpiece_goes_to_both_xy_machines(self):
         self.programs = {}
@@ -107,18 +112,32 @@ class PreprogramPipelineTests(unittest.TestCase):
         self.partition(matched=False)
         frame = self.spray()
         self.assertFalse(self.active(frame))
-        for index in (37, 38, 76, 77):
+        for index in (37, 38, 77, 78):
             self.feedback.AxisList[index].Pos = frame.AxisList[index].Pos
-        self.assertEqual({38, 77}, self.active(self.spray()))
+        self.assertEqual({38, 78}, self.active(self.spray()))
         self.feedback.ChainSpeed = 0
         self.assertFalse(self.active(self.spray()))
+
+    def test_legacy_xy_program_retains_xy_and_defaults_r_to_safe_angle(self):
+        for sn in (3, 7):
+            program = self.programs[sn][3]
+            for key in ("r_locate_speed", "r_standby_position"):
+                del program["common"][key]
+            for step in program["steps"]:
+                for key in ("R_start", "R_end", "speed_r", "r_repeat_count"):
+                    del step["inputs"][key]
+        self.start()
+        self.partition()
+        frame = self.spray()
+        self.assertEqual((103, 107), (frame.AxisList[38].Pos, frame.AxisList[78].Pos))
+        self.assertEqual((0, 0), (frame.AxisList[39].Pos, frame.AxisList[79].Pos))
 
     def test_bad_or_missing_program_is_not_a_flat_workpiece(self):
         self.programs.pop(7)
         self.programs[3][3]["steps"][0]["inputs"]["speed_x"] = 0
         self.start()
         self.partition()
-        self.assertEqual({2, 7, 32, 41, 46, 71}, self.active(self.spray()))
+        self.assertEqual({2, 7, 32, 42, 47, 72}, self.active(self.spray()))
         summary = build_task_summary(self.plc)
         self.assertIn("往复速度", summary.stage)
         self.assertIn("未配置程序", summary.stage)

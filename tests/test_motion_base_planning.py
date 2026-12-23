@@ -108,10 +108,10 @@ class BasePlanningTests(unittest.TestCase):
                 self.assertIn("X", proc.base_planner.snapshot(proc).ready_error)
                 for index in expected:
                     axes[index].Pos = 0
-                axes[77].Speed = 1
+                axes[78].Speed = 1
                 self.check_frame(proc, proc._axis_to_moving_frame())
                 self.assertEqual("preparing", proc.base_planner.state.stage)
-                axes[77].Speed = 0
+                axes[78].Speed = 0
                 self.check_frame(proc, proc._axis_to_moving_frame())
                 self.assertEqual("ready", proc.base_planner.state.stage)
                 self.assertEqual("", proc.base_planner.snapshot(proc).ready_error)
@@ -137,7 +137,7 @@ class BasePlanningTests(unittest.TestCase):
         self.set_mode(proc, True)
         self.check_frame(proc, self.submit(proc, base_mode_request_id=original_id))
         self.assertEqual("rejected", proc.base_planner.state.stage)
-        self.check_frame(proc, self.submit(proc), {30: (300, 100), 69: (300, 100)})
+        self.check_frame(proc, self.submit(proc), {30: (300, 100), 70: (300, 100)})
 
     def test_open_interlocks_and_x_retraction_failure_hold_all_axes(self):
         proc = self.make_process(adjusting=False)
@@ -152,7 +152,7 @@ class BasePlanningTests(unittest.TestCase):
         self.assertIsNone(self.set_mode(proc, True, requested_at=time.monotonic() - 3))
         self.assertIsNone(self.set_mode(proc, True, plc_generation=99))
         proc.plc_data.AxisList[2].Pos = 123
-        proc.plc_data.AxisList[77].Pos = 45
+        proc.plc_data.AxisList[78].Pos = 45
         proc.runtime_machine_config[7]["x_pos_speed"] = 0
         self.set_mode(proc, True)
         self.assertEqual("blocked", proc.base_planner.state.stage)
@@ -168,11 +168,11 @@ class BasePlanningTests(unittest.TestCase):
         cfg["safe_pos"][1] = 7
         cfg["max_limit_speed"][1] = 80
         proc.runtime_machine_config[7]["x_pos_speed"] = 100
-        proc.plc_data.AxisList[77].Pos = 60
+        proc.plc_data.AxisList[78].Pos = 60
         proc.runtime_spray_config["base_move_timeout_s"] = 3
         with patch("model.motionplan.MotionBasePlanning.time.monotonic", return_value=10.0) as clock:
             self.set_mode(proc, True)
-            self.check_frame(proc, proc._axis_to_moving_frame(), {77: (7, 80)})
+            self.check_frame(proc, proc._axis_to_moving_frame(), {78: (7, 80)})
             clock.return_value = 14.0
             self.check_frame(proc, proc._axis_to_moving_frame())
         self.assertEqual("blocked", proc.base_planner.state.stage)
@@ -214,7 +214,7 @@ class BasePlanningTests(unittest.TestCase):
             self.submit(proc)
             if completed:
                 for group, z in ((2, 300), (1, 200), (0, 100)):
-                    for index in ((0, 39), (5, 44), (30, 69))[group]:
+                    for index in ((0, 40), (5, 45), (30, 70))[group]:
                         proc.plc_data.AxisList[index].Pos = z
                     proc._axis_to_moving_frame()
                 self.assertEqual("completed", proc.base_planner.state.stage)
@@ -257,9 +257,9 @@ class BasePlanningTests(unittest.TestCase):
             with self.subTest(code=code):
                 proc = self.make_process(code)
                 axes = proc.plc_data.AxisList
-                for index in (0, 39):
+                for index in (0, 40):
                     axes[index].Pos = 100
-                for index in (5, 44, 30, 69):
+                for index in (5, 45, 30, 70):
                     axes[index].Pos = 200
                 # 原先会将 2000 下调至 200，随后把内翻转移到 0 并锁定。现在两侧都不得移动。
                 for targets in ((0, 2000, 200), ((0, 0), (2000, 200), (200, 300)), ((0, 240), (200, 200), (300, 300))):
@@ -272,7 +272,7 @@ class BasePlanningTests(unittest.TestCase):
                     self.assertEqual((), state.targets)
                     self.check_frame(proc, proc._axis_to_moving_frame())
                     self.assertEqual(self.original, self.path.read_bytes())
-                self.check_frame(proc, self.submit(proc, (0, 200, 300)), {30: (300, 100), 69: (300, 100)})
+                self.check_frame(proc, self.submit(proc, (0, 200, 300)), {30: (300, 100), 70: (300, 100)})
                 self.assertEqual("moving", proc.base_planner.state.stage)
 
     def test_three_strategies_wait_for_each_pair_before_committing_and_lock_until_restart(self):
@@ -286,23 +286,23 @@ class BasePlanningTests(unittest.TestCase):
                 frame = self.submit(proc, (1000, 1000, 1200))
                 self.assertEqual(AUTO_MODE_BIT | BASE_ENABLE_MASK, frame.Operate)
                 self.assertEqual(((1000, 1000), (1000, 1000), (1200, 1200)), proc.base_planner.state.targets)
-                self.check_frame(proc, frame, {30: (1200, 100), 69: (1200, 100)})
+                self.check_frame(proc, frame, {30: (1200, 100), 70: (1200, 100)})
                 axes[30].Pos = 1200
-                axes[69].Pos = 1199
-                self.check_frame(proc, proc._axis_to_moving_frame(), {69: (1200, 100)})
-                axes[69].Pos = 1200
-                axes[69].Speed = 1
+                axes[70].Pos = 1199
+                self.check_frame(proc, proc._axis_to_moving_frame(), {70: (1200, 100)})
+                axes[70].Pos = 1200
+                axes[70].Speed = 1
                 self.check_frame(proc, proc._axis_to_moving_frame())
-                axes[69].Speed = 0
-                self.check_frame(proc, proc._axis_to_moving_frame(), {5: (1000, 100), 44: (1000, 100)})
-                axes[44].Pos = 1000
+                axes[70].Speed = 0
+                self.check_frame(proc, proc._axis_to_moving_frame(), {5: (1000, 100), 45: (1000, 100)})
+                axes[45].Pos = 1000
                 self.check_frame(proc, proc._axis_to_moving_frame(), {5: (1000, 100)})
                 axes[5].Pos = 1000
-                self.check_frame(proc, proc._axis_to_moving_frame(), {0: (1000, 100), 39: (1000, 100)})
+                self.check_frame(proc, proc._axis_to_moving_frame(), {0: (1000, 100), 40: (1000, 100)})
                 axes[0].Pos = 1000
-                self.check_frame(proc, proc._axis_to_moving_frame(), {39: (1000, 100)})
+                self.check_frame(proc, proc._axis_to_moving_frame(), {40: (1000, 100)})
                 self.assertEqual(self.original, self.path.read_bytes())
-                axes[39].Pos = 1000
+                axes[40].Pos = 1000
                 self.check_frame(proc, proc._axis_to_moving_frame())
                 self.assertEqual("completed", proc.base_planner.state.stage)
                 self.assertIn("停止完成", proc.base_planner.state.message)
@@ -319,7 +319,7 @@ class BasePlanningTests(unittest.TestCase):
         proc = self.make_process()
         axes = proc.plc_data.AxisList
         axes[0].Pos, axes[5].Pos, axes[30].Pos = 800, 1800, 3000
-        axes[39].Pos, axes[44].Pos, axes[69].Pos = 50, 100, 250
+        axes[40].Pos, axes[45].Pos, axes[70].Pos = 50, 100, 250
         proc.machine_config["6"]["z_zeroing_speed"] = 65
         TomlLoader.save(proc.machine_config, self.path)
         before = self.path.read_bytes()
@@ -328,22 +328,22 @@ class BasePlanningTests(unittest.TestCase):
         targets = ((1000, 200), (2500, 200), (4000, 300))
         frame = self.submit(proc, targets)
         self.assertEqual(targets, proc.base_planner.state.targets)
-        self.check_frame(proc, frame, {30: (4000, 100), 69: (300, 65)})
-        axes[69].Pos = 300
+        self.check_frame(proc, frame, {30: (4000, 100), 70: (300, 65)})
+        axes[70].Pos = 300
         self.check_frame(proc, proc._axis_to_moving_frame(), {30: (4000, 100)})
         axes[30].Pos, axes[30].Speed = 4000, 1
         self.check_frame(proc, proc._axis_to_moving_frame())
         axes[30].Speed = 0
-        self.check_frame(proc, proc._axis_to_moving_frame(), {5: (2500, 100), 44: (200, 100)})
+        self.check_frame(proc, proc._axis_to_moving_frame(), {5: (2500, 100), 45: (200, 100)})
         axes[5].Pos = 2500
-        self.check_frame(proc, proc._axis_to_moving_frame(), {44: (200, 100)})
-        axes[44].Pos = 200
-        self.check_frame(proc, proc._axis_to_moving_frame(), {0: (1000, 100), 39: (200, 100)})
-        axes[0].Pos, axes[39].Pos, axes[39].Speed = 1000, 200, -2
+        self.check_frame(proc, proc._axis_to_moving_frame(), {45: (200, 100)})
+        axes[45].Pos = 200
+        self.check_frame(proc, proc._axis_to_moving_frame(), {0: (1000, 100), 40: (200, 100)})
+        axes[0].Pos, axes[40].Pos, axes[40].Speed = 1000, 200, -2
         self.check_frame(proc, proc._axis_to_moving_frame())
         self.assertEqual("moving", proc.base_planner.state.stage)
         self.assertEqual(before, self.path.read_bytes())
-        axes[39].Speed = 0
+        axes[40].Speed = 0
         self.check_frame(proc, proc._axis_to_moving_frame())
         self.assertEqual("completed", proc.base_planner.state.stage)
         for pair, positions, strokes in zip(base_pairs(TomlLoader.load(self.path)), targets, ((1500, 0), (1500, 100), (1000, 4700))):
@@ -357,10 +357,10 @@ class BasePlanningTests(unittest.TestCase):
                 proc.runtime_spray_config["spray_pos_tolerance"] = 7
                 proc.machine_config["7"]["safe_pos"][1] = 50
                 TomlLoader.save(proc.machine_config, self.path)
-                axis = proc.plc_data.AxisList[77]
+                axis = proc.plc_data.AxisList[78]
                 axis.Pos = 42
                 self.set_mode(proc, True)
-                self.check_frame(proc, proc._axis_to_moving_frame(), {77: (50, 500)})
+                self.check_frame(proc, proc._axis_to_moving_frame(), {78: (50, 500)})
                 axis.Pos, axis.Speed = 43, 1
                 proc._axis_to_moving_frame()
                 self.assertEqual("preparing", proc.base_planner.state.stage)
@@ -369,8 +369,8 @@ class BasePlanningTests(unittest.TestCase):
                 self.assertEqual("ready", proc.base_planner.state.stage)
                 self.assertEqual("", proc.base_planner.snapshot(proc).ready_error)
                 axis.Pos = 57
-                self.check_frame(proc, self.submit(proc), {30: (300, 100), 69: (300, 100)})
-                self.check_frame(proc, proc._axis_to_moving_frame(), {30: (300, 100), 69: (300, 100)})
+                self.check_frame(proc, self.submit(proc), {30: (300, 100), 70: (300, 100)})
+                self.check_frame(proc, proc._axis_to_moving_frame(), {30: (300, 100), 70: (300, 100)})
                 axis.Pos = 58
                 self.check_frame(proc, proc._axis_to_moving_frame())
                 self.assertEqual("failed", proc.base_planner.state.stage)
@@ -384,27 +384,27 @@ class BasePlanningTests(unittest.TestCase):
                 proc.runtime_spray_config["spray_pos_tolerance"] = 20
                 self.set_mode(proc, True)
                 axes = proc.plc_data.AxisList
-                self.check_frame(proc, self.submit(proc, targets), {30: (3000, 100), 69: (2500, 100)})
+                self.check_frame(proc, self.submit(proc, targets), {30: (3000, 100), 70: (2500, 100)})
                 # 现场反馈的 Speed 始终为零，左侧途经目标后仍有几帧位置变化。
-                axes[69].Pos = 2504
+                axes[70].Pos = 2504
                 for left in (2984, 2992, 3000, 3004, 3004, 2996, 2996):
                     axes[30].Pos = left
                     frame = proc._axis_to_moving_frame()
-                    self.assertEqual((0, 0), (frame.AxisList[5].Speed, frame.AxisList[44].Speed))
+                    self.assertEqual((0, 0), (frame.AxisList[5].Speed, frame.AxisList[45].Speed))
                     self.assertEqual("moving", proc.base_planner.state.stage)
-                self.check_frame(proc, proc._axis_to_moving_frame(), {5: (2000, 100), 44: (1000, 100)})
-                axes[5].Pos, axes[44].Pos = 1980, 1021
+                self.check_frame(proc, proc._axis_to_moving_frame(), {5: (2000, 100), 45: (1000, 100)})
+                axes[5].Pos, axes[45].Pos = 1980, 1021
                 for _ in range(3):
                     frame = proc._axis_to_moving_frame()
-                self.check_frame(proc, frame, {44: (1000, 100)})
-                axes[44].Pos, axes[44].Speed = 1020, 1
+                self.check_frame(proc, frame, {45: (1000, 100)})
+                axes[45].Pos, axes[45].Speed = 1020, 1
                 for _ in range(3):
-                    self.check_frame(proc, proc._axis_to_moving_frame(), {44: (1000, 100)})
-                axes[44].Speed = 0
+                    self.check_frame(proc, proc._axis_to_moving_frame(), {45: (1000, 100)})
+                axes[45].Speed = 0
                 for _ in range(2):
-                    self.check_frame(proc, proc._axis_to_moving_frame(), {44: (1000, 100)})
-                self.check_frame(proc, proc._axis_to_moving_frame(), {0: (500, 100), 39: (100, 100)})
-                axes[0].Pos, axes[39].Pos = 504, 96
+                    self.check_frame(proc, proc._axis_to_moving_frame(), {45: (1000, 100)})
+                self.check_frame(proc, proc._axis_to_moving_frame(), {0: (500, 100), 40: (100, 100)})
+                axes[0].Pos, axes[40].Pos = 504, 96
                 for _ in range(2):
                     proc._axis_to_moving_frame()
                     self.assertEqual(self.original, self.path.read_bytes())
@@ -441,7 +441,7 @@ class BasePlanningTests(unittest.TestCase):
                 axes[30].Pos = 100
                 if drift:
                     self.submit(proc, (100, 200, 300))
-                    axes[30].Pos, axes[69].Pos = 296, 304
+                    axes[30].Pos, axes[70].Pos = 296, 304
                     for _ in range(3):
                         proc._axis_to_moving_frame()
                     axes[30].Pos = 297
@@ -454,7 +454,7 @@ class BasePlanningTests(unittest.TestCase):
                 self.assertEqual(self.original, self.path.read_bytes())
 
     def test_one_side_can_remain_at_rest_for_the_entire_command(self):
-        for targets, indices in ((((10, 0), (20, 0), (30, 0)), (30, 5, 0)), (((0, 10), (0, 20), (0, 30)), (69, 44, 39))):
+        for targets, indices in ((((10, 0), (20, 0), (30, 0)), (30, 5, 0)), (((0, 10), (0, 20), (0, 30)), (70, 45, 40))):
             with self.subTest(targets=targets):
                 proc = self.make_process()
                 frame = self.submit(proc, targets)
@@ -469,7 +469,7 @@ class BasePlanningTests(unittest.TestCase):
         proc = self.make_process()
         axes = proc.plc_data.AxisList
         axes[0].Pos, axes[5].Pos, axes[30].Pos = 600, 800, 900
-        axes[39].Pos, axes[44].Pos, axes[69].Pos = 100, 300, 400
+        axes[40].Pos, axes[45].Pos, axes[70].Pos = 100, 300, 400
         for targets, blocked in ((((400, 350), (500, 400), (850, 450)), "左侧需先移动内翻转"), (((400, 120), (950, 150), (1000, 250)), "右侧需先移动内翻转")):
             with self.subTest(targets=targets):
                 frame = self.submit(proc, targets)
@@ -480,18 +480,18 @@ class BasePlanningTests(unittest.TestCase):
                 self.assertIn(blocked, proc.base_planner.state.message)
                 self.assertIn("分次调整", proc.base_planner.state.message)
                 self.assertEqual(self.original, self.path.read_bytes())
-        self.check_frame(proc, self.submit(proc, ((400, 150), (500, 250), (850, 450))), {0: (400, 100), 39: (150, 100)})
+        self.check_frame(proc, self.submit(proc, ((400, 150), (500, 250), (850, 450))), {0: (400, 100), 40: (150, 100)})
 
     def test_each_rail_must_hold_its_own_start_or_reached_target(self):
-        for index in (0, 39, 30, 69):
+        for index in (0, 40, 30, 70):
             with self.subTest(index=index):
                 proc = self.make_process()
                 axes = proc.plc_data.AxisList
-                axes[5].Pos, axes[44].Pos = 20, 40
-                axes[30].Pos, axes[69].Pos = 50, 60
+                axes[5].Pos, axes[45].Pos = 20, 40
+                axes[30].Pos, axes[70].Pos = 50, 60
                 self.submit(proc, ((100, 50), (200, 80), (300, 100)))
-                axes[30].Pos, axes[69].Pos = 300, 100
-                self.check_frame(proc, proc._axis_to_moving_frame(), {5: (200, 100), 44: (80, 100)})
+                axes[30].Pos, axes[70].Pos = 300, 100
+                self.check_frame(proc, proc._axis_to_moving_frame(), {5: (200, 100), 45: (80, 100)})
                 axes[index].Pos += 1
                 frame = proc._axis_to_moving_frame()
                 self.check_frame(proc, frame)
@@ -506,11 +506,11 @@ class BasePlanningTests(unittest.TestCase):
         self.assertEqual((), proc.base_planner.snapshot(proc).speeds)
         frame = SendMovingFrameData()
         axes = frame.AxisList
-        for index, speed in zip((0, 39, 5, 44, 30, 69), (12, -13, 24, -25, 36, -37)):
+        for index, speed in zip((0, 40, 5, 45, 30, 70), (12, -13, 24, -25, 36, -37)):
             axes[index].Speed = speed
         proc.base_planner.record_sent(frame)
         self.assertEqual(((12, -13), (24, -25), (36, -37)), proc.base_planner.snapshot(proc).speeds)
-        with patch.object(axes[44], "Speed", None), patch.object(axes[30], "Speed", 32768):
+        with patch.object(axes[45], "Speed", None), patch.object(axes[30], "Speed", 32768):
             proc.base_planner.record_sent(frame)
             state = proc.base_planner.snapshot(proc)
             self.assertEqual(((12, -13), (24, None), (None, -37)), state.speeds)
@@ -564,7 +564,7 @@ class BasePlanningTests(unittest.TestCase):
         for field, value in (("pc_auto_mode", False), ("cleaning_mode", True)):
             with patch.object(proc, field, value):
                 self.check_frame(proc, self.submit(proc))
-        with patch.object(proc.plc_data, "AxisList", [*proc.plc_data.AxisList[:77], None]):
+        with patch.object(proc.plc_data, "AxisList", [*proc.plc_data.AxisList[:-1], None]):
             self.check_frame(proc, self.submit(proc))
         self.assertIn("反馈不完整", proc.base_planner.state.message)
         self.assertEqual(self.original, self.path.read_bytes())
@@ -594,7 +594,7 @@ class BasePlanningTests(unittest.TestCase):
         TomlLoader.save(proc.machine_config, self.path)
         before = self.path.read_bytes()
         frame = self.submit(proc, (0, 0, 0))
-        for left, right in ((0, 39), (5, 44), (30, 69)):
+        for left, right in ((0, 40), (5, 45), (30, 70)):
             self.check_frame(proc, frame, {left: (0, 100), right: (0, 100)})
             proc.plc_data.AxisList[left].Pos = 0
             self.check_frame(proc, proc._axis_to_moving_frame(), {right: (0, 100)})
@@ -614,12 +614,12 @@ class BasePlanningTests(unittest.TestCase):
                 proc = self.make_process(code, adjusting=False)
                 proc.runtime_spray_config["spray_pos_tolerance"] = 20
                 axes = proc.plc_data.AxisList
-                axes[0].Pos, axes[39].Pos = 200, 492
-                axes[5].Pos, axes[44].Pos = 1000, 2000
-                axes[30].Pos, axes[69].Pos = 2792, 3492
+                axes[0].Pos, axes[40].Pos = 200, 492
+                axes[5].Pos, axes[45].Pos = 1000, 2000
+                axes[30].Pos, axes[70].Pos = 2792, 3492
                 self.set_mode(proc, True)
                 frame = self.submit(proc, targets)
-                for (left, right), (left_z, right_z) in zip(((0, 39), (5, 44), (30, 69)), targets):
+                for (left, right), (left_z, right_z) in zip(((0, 40), (5, 45), (30, 70)), targets):
                     self.check_frame(proc, frame, {left: (left_z, 100), right: (right_z, 100)})
                     axes[left].Pos = left_z + 4
                     for _ in range(3):
@@ -639,13 +639,13 @@ class BasePlanningTests(unittest.TestCase):
         proc = self.make_process(adjusting=False)
         proc.runtime_spray_config["spray_pos_tolerance"] = 20
         axes = proc.plc_data.AxisList
-        for index in (0, 39, 5, 44, 30, 69):
+        for index in (0, 40, 5, 45, 30, 70):
             axes[index].Pos = 1000
         self.set_mode(proc, True)
-        self.check_frame(proc, self.submit(proc, (0, 0, 0)), {0: (0, 100), 39: (0, 100)})
-        axes[0].Pos, axes[39].Pos = 0, 4
+        self.check_frame(proc, self.submit(proc, (0, 0, 0)), {0: (0, 100), 40: (0, 100)})
+        axes[0].Pos, axes[40].Pos = 0, 4
         for _ in range(2):
-            self.check_frame(proc, proc._axis_to_moving_frame(), {39: (0, 100)})
+            self.check_frame(proc, proc._axis_to_moving_frame(), {40: (0, 100)})
         self.check_frame(proc, proc._axis_to_moving_frame())
         self.assertEqual("failed", proc.base_planner.state.stage)
         self.assertIn("右侧侧面云雀", proc.base_planner.state.message)
@@ -677,13 +677,13 @@ class BasePlanningTests(unittest.TestCase):
     def test_exact_gap_example_waits_for_both_top_axes_and_keeps_inner_at_zero(self):
         proc = self.make_process()
         axes = proc.plc_data.AxisList
-        self.check_frame(proc, self.submit(proc, (0, 1000, 3000)), {30: (3000, 100), 69: (3000, 100)})
+        self.check_frame(proc, self.submit(proc, (0, 1000, 3000)), {30: (3000, 100), 70: (3000, 100)})
         axes[30].Pos = 3000
-        axes[69].Pos = 900
-        self.check_frame(proc, proc._axis_to_moving_frame(), {69: (3000, 100)})
-        axes[69].Pos = 3000
-        self.check_frame(proc, proc._axis_to_moving_frame(), {5: (1000, 100), 44: (1000, 100)})
-        axes[5].Pos = axes[44].Pos = 1000
+        axes[70].Pos = 900
+        self.check_frame(proc, proc._axis_to_moving_frame(), {70: (3000, 100)})
+        axes[70].Pos = 3000
+        self.check_frame(proc, proc._axis_to_moving_frame(), {5: (1000, 100), 45: (1000, 100)})
+        axes[5].Pos = axes[45].Pos = 1000
         self.check_frame(proc, proc._axis_to_moving_frame())
         self.check_frame(proc, proc._axis_to_moving_frame())
         self.assertEqual("completed", proc.base_planner.state.stage)
@@ -702,7 +702,7 @@ class BasePlanningTests(unittest.TestCase):
                 self.assertEqual("rejected", proc.base_planner.state.stage)
                 self.assertTrue(manager.replace_frame_range(direction, offset, manager.create_empty_frame_for_direction(direction)))
                 self.assertEqual("", proc.base_planner.snapshot(proc).ready_error)
-        self.check_frame(proc, self.submit(proc), {30: (300, 100), 69: (300, 100)})
+        self.check_frame(proc, self.submit(proc), {30: (300, 100), 70: (300, 100)})
         self.assertTrue(proc.pulse_queue.empty())
 
     def test_missing_or_short_frame_queue_blocks_motion(self):
@@ -730,12 +730,12 @@ class BasePlanningTests(unittest.TestCase):
                 proc = self.make_process()
                 self.submit(proc)
                 axes = proc.plc_data.AxisList
-                axes[30].Pos = axes[69].Pos = 300
+                axes[30].Pos = axes[70].Pos = 300
                 proc._axis_to_moving_frame()
                 if fault == "enable":
                     proc.device_enable_mask = 0
                 elif fault == "x":
-                    axes[77].Speed = 2
+                    axes[78].Speed = 2
                 elif fault == "lidar":
                     proc.lidar_status = 1
                 elif fault == "workpiece":
@@ -747,7 +747,7 @@ class BasePlanningTests(unittest.TestCase):
                 elif fault == "timeout":
                     proc.base_planner._deadline = 0
                 else:
-                    axes[69].Pos = 299
+                    axes[70].Pos = 299
                 self.check_frame(proc, proc._axis_to_moving_frame())
                 self.assertEqual("failed", proc.base_planner.state.stage)
                 proc.device_enable_mask = BASE_ENABLE_MASK
@@ -757,7 +757,7 @@ class BasePlanningTests(unittest.TestCase):
     def test_write_failure_is_latched_and_not_reported_as_success(self):
         proc = self.make_process()
         self.submit(proc, (0, 0, 1000))
-        proc.plc_data.AxisList[30].Pos = proc.plc_data.AxisList[69].Pos = 1000
+        proc.plc_data.AxisList[30].Pos = proc.plc_data.AxisList[70].Pos = 1000
         proc._axis_to_moving_frame()
         proc._axis_to_moving_frame()
         with patch("model.motionplan.MotionBasePlanning.save_base_positions", side_effect=PermissionError("read only")):
@@ -807,7 +807,7 @@ class BasePlanningTests(unittest.TestCase):
                     self.submit(proc)
                     proc.plc_data.AxisList[30].Pos = 300
                     clock.return_value = 500 + timeout - 0.1
-                    self.check_frame(proc, proc._axis_to_moving_frame(), {69: (300, 100)})
+                    self.check_frame(proc, proc._axis_to_moving_frame(), {70: (300, 100)})
                     clock.return_value = 500 + timeout + 0.1
                     frame = proc._axis_to_moving_frame()
                 self.check_frame(proc, frame)
@@ -830,14 +830,14 @@ class BasePlanningTests(unittest.TestCase):
             self.set_mode(proc, True)
             self.submit(proc, ((100, 50), (200, 100), (300, 200)), base_move_timeout_s=1)
             clock.return_value = 799.0
-            axes[30].Pos, axes[69].Pos = 300, 200
-            self.check_frame(proc, proc._axis_to_moving_frame(), {5: (200, 100), 44: (100, 100)})
+            axes[30].Pos, axes[70].Pos = 300, 200
+            self.check_frame(proc, proc._axis_to_moving_frame(), {5: (200, 100), 45: (100, 100)})
             clock.return_value = 1098.0
-            axes[5].Pos, axes[44].Pos = 200, 100
-            self.check_frame(proc, proc._axis_to_moving_frame(), {0: (100, 100), 39: (50, 100)})
+            axes[5].Pos, axes[45].Pos = 200, 100
+            self.check_frame(proc, proc._axis_to_moving_frame(), {0: (100, 100), 40: (50, 100)})
             clock.return_value = 1397.0
             axes[0].Pos = 100
-            self.check_frame(proc, proc._axis_to_moving_frame(), {39: (50, 100)})
+            self.check_frame(proc, proc._axis_to_moving_frame(), {40: (50, 100)})
             clock.return_value = 1399.0
             self.check_frame(proc, proc._axis_to_moving_frame())
         self.assertEqual("failed", proc.base_planner.state.stage)
@@ -847,7 +847,7 @@ class BasePlanningTests(unittest.TestCase):
 
     def test_invalid_spray_timeouts_block_entry_before_x_or_z_move(self):
         proc = self.make_process(adjusting=False)
-        proc.plc_data.AxisList[77].Pos = 60
+        proc.plc_data.AxisList[78].Pos = 60
         for timeout in (0, -1, True, 1.5, "500", None, MAX_BASE_TIMEOUT_S + 1):
             with self.subTest(timeout=timeout):
                 proc.runtime_spray_config["base_move_timeout_s"] = timeout
@@ -910,11 +910,11 @@ class BasePlanningTests(unittest.TestCase):
         self.assertEqual(1, request_id)
         proc._update_enable_value()
         frame = proc._axis_to_moving_frame()
-        self.check_frame(proc, frame, {30: (300, 100), 69: (180, 100)})
+        self.check_frame(proc, frame, {30: (300, 100), 70: (180, 100)})
         self.assertEqual((AUTO_MODE_BIT | 1, 5, 0), (frame.Operate, frame.ChainControl, frame.ChainSpeed))
         proc.base_planner.record_sent(frame)
         self.assertEqual(600, proc.base_planner._move_timeout_s)
-        proc.plc_data.AxisList[30].Speed, proc.plc_data.AxisList[69].Speed = 33, 64
+        proc.plc_data.AxisList[30].Speed, proc.plc_data.AxisList[70].Speed = 33, 64
         proc._publish_ui_status(True, force=True)
         center.poll_once()
         self.assertEqual(request_id, center.build_ui_state().base.request_id)

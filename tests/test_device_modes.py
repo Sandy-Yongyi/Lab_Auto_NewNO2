@@ -87,14 +87,14 @@ class DeviceModeTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 center.set_manual_chain_control(command)
         center.set_manual_chain_control("stop")
-        proc.plc_data.AxisList[77].Pos = 367
+        proc.plc_data.AxisList[78].Pos = 367
         center.set_cleaning_mode(False)
         self.assertEqual(AUTO | 1, cycle())
         self.assertTrue(center.build_ui_state().cleaning_returning)
         self.assertFalse(center.mode_pending)
         with self.assertRaises(RuntimeError):
             center.set_cleaning_mode(True)
-        proc.plc_data.AxisList[77].Pos = proc.runtime_spray_config["spray_pos_tolerance"]
+        proc.plc_data.AxisList[78].Pos = proc.runtime_spray_config["spray_pos_tolerance"]
         self.assertEqual(AUTO | 1, cycle())
         self.assertFalse(center.build_ui_state().cleaning_mode)
         self.assertTrue(center.build_ui_state().cleaning_return_complete)
@@ -189,18 +189,18 @@ class DeviceModeTests(unittest.TestCase):
             self.assertTrue(proc.cleaning_returning)
             self.assertEqual((AUTO | 1, 5, 0), (retract.Operate, retract.ChainControl, retract.ChainSpeed))
             self.assertEqual(moving, {i for i, axis in enumerate(retract.AxisList) if axis.Speed})
-            self.assertEqual(9, retract.AxisList[77].Pos)
+            self.assertEqual(9, retract.AxisList[78].Pos)
             for i, axis in enumerate(retract.AxisList):
                 if i in moving:
                     proc.plc_data.AxisList[i].Pos = axis.Pos
                 else:
                     self.assertEqual((proc.plc_data.AxisList[i].Pos, 0, 0), (axis.Pos, axis.Speed, axis.Status))
-            proc.plc_data.AxisList[77].Speed = 1
+            proc.plc_data.AxisList[78].Speed = 1
             proc.control_queue.put({"manual_chain_action": "forward", "plc_generation": 0})
             self.mode(proc, cleaning_mode=True)
             self.assertEqual(5, proc._axis_to_moving_frame().ChainControl)
             self.assertTrue(proc.cleaning_mode and proc.cleaning_returning)
-            proc.plc_data.AxisList[77].Speed = 0
+            proc.plc_data.AxisList[78].Speed = 0
             self.assertEqual(AUTO | 1, proc._axis_to_moving_frame().Operate)
             self.assertFalse(proc.cleaning_mode or proc.cleaning_returning)
         frame = proc._axis_to_moving_frame()
@@ -224,11 +224,11 @@ class DeviceModeTests(unittest.TestCase):
                 for i, axis in enumerate(retract.AxisList):
                     if axis.Speed:
                         proc.plc_data.AxisList[i].Pos = axis.Pos + 7
-                last = proc.plc_data.AxisList[77]
+                last = proc.plc_data.AxisList[78]
                 last.Pos = 42
                 frame = proc._axis_to_moving_frame()
-                self.assertEqual([77], [i for i, axis in enumerate(frame.AxisList) if axis.Speed])
-                self.assertEqual(50, frame.AxisList[77].Pos)
+                self.assertEqual([78], [i for i, axis in enumerate(frame.AxisList) if axis.Speed])
+                self.assertEqual(50, frame.AxisList[78].Pos)
                 self.assertTrue(proc.cleaning_returning)
                 last.Pos, last.Speed = 43, -1
                 self.assertEqual(5, proc._axis_to_moving_frame().ChainControl)
@@ -239,7 +239,7 @@ class DeviceModeTests(unittest.TestCase):
                 self.assertFalse(proc.cleaning_mode or proc.cleaning_returning)
                 self.assertTrue(proc.cleaning_return_complete)
                 self.assertFalse(any(axis.Speed or axis.Status for axis in frame.AxisList))
-                self.assertEqual(43, frame.AxisList[77].Pos)
+                self.assertEqual(43, frame.AxisList[78].Pos)
                 proc._mark_plc_disconnected()
                 self.assertFalse(proc.cleaning_return_complete)
 
@@ -255,10 +255,10 @@ class DeviceModeTests(unittest.TestCase):
         proc.runtime_spray_config["spray_pos_tolerance"] = 7
         self.mode(proc, cleaning_mode=True)
         limit = proc.machine_config["7"]["max_limit_pos"][1]
-        proc.plc_data.AxisList[77].Pos = limit - 8
-        self.assertEqual(limit, proc._axis_to_moving_frame().AxisList[77].Pos)
-        proc.plc_data.AxisList[77].Pos = limit - 7
-        held = proc._axis_to_moving_frame().AxisList[77]
+        proc.plc_data.AxisList[78].Pos = limit - 8
+        self.assertEqual(limit, proc._axis_to_moving_frame().AxisList[78].Pos)
+        proc.plc_data.AxisList[78].Pos = limit - 7
+        held = proc._axis_to_moving_frame().AxisList[78]
         self.assertEqual((limit - 7, 0), (held.Pos, held.Speed))
         self.assertFalse(proc.cleaning_return_complete)
 
@@ -286,7 +286,7 @@ class DeviceModeTests(unittest.TestCase):
                 proc.device_enable_mask = 1
                 self.mode(proc, cleaning_mode=True)
                 if fault == "limit":
-                    proc.machine_config["7"]["max_limit_pos"].pop()
+                    del proc.machine_config["7"]["max_limit_pos"][1:]
                 elif fault == "speed":
                     proc.runtime_machine_config[7]["x_pos_speed"] = 0
                 elif fault == "mapping":
@@ -295,7 +295,7 @@ class DeviceModeTests(unittest.TestCase):
                     proc.plc_data.AxisList.pop()
                 frame = proc._axis_to_moving_frame()
                 self.assertTrue(proc._cleaning_interruption)
-                self.assertEqual((AUTO | 1, 5, 0, 78), (frame.Operate, frame.ChainControl, frame.ChainSpeed, len(frame.AxisList)))
+                self.assertEqual((AUTO | 1, 5, 0, 80), (frame.Operate, frame.ChainControl, frame.ChainSpeed, len(frame.AxisList)))
                 self.assertFalse(any(axis.Status or axis.Speed for axis in frame.AxisList))
 
     def test_chain_motion_during_retraction_holds_x_and_never_restarts_on_its_own(self):
@@ -303,16 +303,16 @@ class DeviceModeTests(unittest.TestCase):
         proc.pc_auto_mode = True
         proc.device_enable_mask = 1
         self.mode(proc, cleaning_mode=True)
-        proc.plc_data.AxisList[77].Pos = 111
+        proc.plc_data.AxisList[78].Pos = 111
         self.mode(proc, cleaning_mode=False)
-        self.assertGreater(proc._axis_to_moving_frame().AxisList[77].Speed, 0)
+        self.assertGreater(proc._axis_to_moving_frame().AxisList[78].Speed, 0)
         for speed in (2, 0):
             proc.plc_data.ChainSpeed = speed
             frame = proc._axis_to_moving_frame()
             self.assertTrue(proc.cleaning_mode)
             self.assertFalse(proc.cleaning_returning)
             self.assertIn("链条", proc._cleaning_interruption)
-            self.assertEqual((AUTO | 1, 5, 0, 111), (frame.Operate, frame.ChainControl, frame.ChainSpeed, frame.AxisList[77].Pos))
+            self.assertEqual((AUTO | 1, 5, 0, 111), (frame.Operate, frame.ChainControl, frame.ChainSpeed, frame.AxisList[78].Pos))
             self.assertFalse(any(axis.Status or axis.Speed for axis in frame.AxisList))
         proc.manual_chain_shutdown.set()
         frame = proc._axis_to_moving_frame()
@@ -404,7 +404,7 @@ class DeviceModeTests(unittest.TestCase):
         proc.pc_auto_mode = proc.cleaning_mode = proc.cleaning_returning = True
         proc.device_enable_mask = 511
         proc.device_returning_to_origin[7] = True
-        proc.plc_data.AxisList[77].Pos = 500
+        proc.plc_data.AxisList[78].Pos = 500
         proc._mark_plc_disconnected()
         proc.plc_connected = True
         self.mode(proc, pc_auto_mode=True, plc_generation=0)

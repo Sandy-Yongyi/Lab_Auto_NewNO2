@@ -288,6 +288,8 @@ class PreprogramPage(QWidget):
             return
         sn, number = self._selection
         active = self.controller.preprogram_snapshot.get(sn, {}).get(number)
+        if active is not None and self.editor is not None:
+            active = self.editor.parameters.with_legacy_rotation_defaults(active)
         if self._dirty():
             text, color = "尚未保存", theme.ORANGE
         elif self._saved is None:
@@ -328,6 +330,8 @@ class PreprogramPage(QWidget):
             machine = load_machine_config_for_ui(sn, "complete_workpiece", config_dir=self.config_dir)
             parameters = ProgramParameters(machine, self.spray)
             saved = self.repository.load_program(sn, number)
+            if saved is not None:
+                saved = parameters.with_legacy_rotation_defaults(saved)
             initial = parameters.new_program() if saved is None else saved
             parameters.check_structure(initial)
             editor = ProgramEditor(parameters, initial, self._refresh_status)

@@ -1,11 +1,10 @@
 import os
 from dataclasses import dataclass
 
-from model.motionplan.motionutil.MachineAxisMap import get_axis_index, get_axis_position_limits, get_axis_speed_limit
+from model.motionplan.motionutil.MachineAxisMap import get_axis_index, get_axis_position_limits, get_axis_speed_limit, read_axis_position
 from model.motionplan.motionutil.MotionToTarget import MotionToTarget
 from model.motionplan.motionutil.MotionUtil import MotionUtil
 from model.motionplan.frame_by_frame.FrameSearchHelper import FrameSearchHelper, iter_z_rows
-from model.MovingFrameData import AxisData
 from model.utils.LoggerUtil import logger
 from model.utils.TomlLoader import TomlLoader
 
@@ -95,7 +94,7 @@ class Motion2DXYServoFramePlanning:
             return commands, ready
         except Exception as exc:
             logger.error(f"H2D_XYservo safe return failed; disable motion and guns: {exc}")
-            return {"y": AxisData(), "x": AxisData()}, False
+            return self.motion_to_target.hold_current_position(machine_cfg, plc_data), False
 
     def auto_xy_servo_move(self, machine_cfg, runtime_cfg, plc_data, frame_queue_manager):
         """将喷枪局部掩码写入 X 轴 Status。"""
@@ -124,16 +123,20 @@ class Motion2DXYServoFramePlanning:
             y_cmd = self._axis(machine_cfg, "y", high if toward_max else low, self._parameter(machine_cfg, runtime_cfg, "y_recip_speed"))
             x_target = geometry.x_min - self._parameter(machine_cfg, runtime_cfg, "out_front_x_offset") - int(machine_cfg["x_position"])
             x_cmd = self._axis(machine_cfg, "x", x_target, self._parameter(machine_cfg, runtime_cfg, "x_pos_speed"))
+            r_index = get_axis_index(machine_cfg["type"], machine_cfg["install_orietation"], "r")
+            r_pos = read_axis_position(plc_data, r_index)
+            if r_pos is None:
+                raise ValueError("R 轴位置反馈缺失")
             if y_cmd.Speed > 0 and x_cmd.Speed > 0:
                 # PLC AxisData.Status is a signed 16-bit field.
                 mask = geometry.gun_mask & 0xFFFF
                 x_cmd.Status = mask - 0x10000 if mask >= 0x8000 else mask
             self._errors.pop(sn, None)
-            return {"y": y_cmd, "x": x_cmd}, x_cmd.Status
+            return {"y": y_cmd, "x": x_cmd, "r": self._axis(machine_cfg, "r", r_pos, 0)}, x_cmd.Status
         except Exception as exc:
             self.reset_motion_state(sn)
             message = str(exc)
             if self._errors.get(sn) != message:
                 logger.error(f"SN[{sn}] H2D_XYservo planning failed; disable motion and guns: {exc}")
                 self._errors[sn] = message
-            return {"y": AxisData(), "x": AxisData()}, 0
+            return self.motion_to_target.hold_current_position(machine_cfg, plc_data), 0

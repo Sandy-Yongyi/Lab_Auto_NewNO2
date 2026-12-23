@@ -94,14 +94,14 @@ class MotionContinuousBidirectionalPlanningTest(unittest.TestCase):
     def test_builds_all_device_safe_commands_without_overwriting_lidar_counts(self):
         proc = _build_proc()
         safe_positions = [axis.Pos for axis in proc.plc_data.AxisList]
-        for index in (1, 6, 31, 37, 40, 45, 70, 76):
+        for index in (1, 6, 31, 37, 41, 46, 71, 77):
             proc.plc_data.AxisList[index].Pos += 100
         proc.device_returning_to_origin = dict.fromkeys(range(8), True)
 
         frame = MotionContinuousBidirectionalPlanning().build_moving_frame(proc)
 
         self.assertEqual(AUTO | ALL_ENABLED, frame.Operate)
-        self.assertEqual(78, len(frame.AxisList))
+        self.assertEqual(80, len(frame.AxisList))
         self.assertEqual(safe_positions, [axis.Pos for axis in frame.AxisList])
         self.assertFalse(any(axis.Status for axis in frame.AxisList))
         self.assertEqual(777, frame.LidarList[8].OcclPointCount)

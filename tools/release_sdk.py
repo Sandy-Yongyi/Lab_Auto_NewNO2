@@ -29,7 +29,7 @@ if __name__ == '__main__':
     assert sdk.DataPartitionWholeCloud({}).process(np.empty((0, 3)), 0, 1) == []
     for name in sdk.__all__: getattr(sdk, name)
     from model.MovingFrameData import SendMovingFrameData
-    assert len(SendMovingFrameData().to_bytes()) == 498
+    assert len(SendMovingFrameData().to_bytes()) == 510
     ctx = mp.get_context('spawn'); queue = ctx.Queue()
     child = ctx.Process(target=worker, args=(queue,))
     try:

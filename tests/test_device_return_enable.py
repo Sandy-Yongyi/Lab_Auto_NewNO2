@@ -41,8 +41,8 @@ class ReturnEnableTests(unittest.TestCase):
         proc.read_data_config["radius_num"] = 100
         planner = MotionFrameByFramePlanning()
         proc.plc_data.AxisList[38].Pos = 0
-        proc.plc_data.AxisList[76].Pos = 120
-        proc.plc_data.AxisList[77].Pos = 130
+        proc.plc_data.AxisList[77].Pos = 120
+        proc.plc_data.AxisList[78].Pos = 130
         raw.put({"lidar_status": 0, "lidar_occlusion_counts": [0] * 8 + [101], "left": AxisFrameData()})
         raw.put({"lidar_status": 0, "lidar_occlusion_counts": [0] * 8 + [100], "right": AxisFrameData()})
 
@@ -54,7 +54,7 @@ class ReturnEnableTests(unittest.TestCase):
 
         frame = planner.build_moving_frame(proc)
         self.assertEqual(0x49, frame.Operate & 0x7F)
-        self.assertEqual((0, 120), (frame.AxisList[37].Pos, frame.AxisList[76].Pos))
+        self.assertEqual((0, 120), (frame.AxisList[37].Pos, frame.AxisList[77].Pos))
         self.assertGreater(frame.AxisList[37].Speed, 0)
         self.assertTrue(proc.lidar_fault_return_pending)
 
@@ -62,13 +62,13 @@ class ReturnEnableTests(unittest.TestCase):
         proc._process_frame_data()
         proc.frame_queue_manager.push_frame.assert_not_called()
 
-        proc.plc_data.AxisList[77].Pos = 0
+        proc.plc_data.AxisList[78].Pos = 0
         frame = planner.build_moving_frame(proc)
-        self.assertEqual((0, 0), (frame.AxisList[37].Pos, frame.AxisList[76].Pos))
+        self.assertEqual((0, 0), (frame.AxisList[37].Pos, frame.AxisList[77].Pos))
         self.assertGreater(frame.AxisList[37].Speed, 0)
-        self.assertGreater(frame.AxisList[76].Speed, 0)
+        self.assertGreater(frame.AxisList[77].Speed, 0)
 
-        proc.plc_data.AxisList[37].Pos = proc.plc_data.AxisList[76].Pos = 0
+        proc.plc_data.AxisList[37].Pos = proc.plc_data.AxisList[77].Pos = 0
         frame = planner.build_moving_frame(proc)
         self.assertFalse(proc.lidar_fault_return_pending)
         self.assertEqual(1, frame.Operate & 0x7F)

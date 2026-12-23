@@ -88,7 +88,7 @@ py -3.11 -m venv .venv
 | 2 | `complete_workpiece` | 累计完整工件→分区/框体/挂具→开放分枪→运动规划 | `MachineConfig2.toml` |
 | 3 | `continuous_bidirectional` | 连续往复扫描→整趟数据/工位状态→规划 | `MachineConfig3.toml` |
 
-三种策略共用独立的底座控制。当前 78 轴映射没有移动激光轴，策略 3 的底座控制检查已有工位，常规往复扫描仍不可用。
+三种策略共用独立的底座控制。当前 80 轴映射没有移动激光轴，策略 3 的底座控制检查已有工位，常规往复扫描仍不可用。
 
 #### 清理和底座调整的共用联锁
 
@@ -212,7 +212,7 @@ SDK依然会导入开放的报文、分枪和公共工具，所以 `.pyd` 不是
 | 调整现有算法公开参数 | 十份 `model/tomls/*.toml` | 否 |
 | 更换雷达协议、改私有滤波/分区/保存实现 | 向SDK维护方提出需求 | 是 |
 
-收发帧各含 498 字节载荷，采用大端序，帧头和帧尾各 4 字节。78 轴的字段偏移见 [PLC 报文字段](README.md#plc-报文字段)。`model.MovingFrameData.AxisData` 是 PLC 报文单轴，`acquisition_sdk.FrameAxisData` 是采数帧单轴，二者不可混用。修改轴数需同步 `AXIS_LIST_COUNT`、结构长度、PLC 程序、`MachineAxisMap` 及设备配置。
+收发帧各含 510 字节载荷，采用大端序，帧头和帧尾各 4 字节。80 轴的字段偏移见 [PLC 报文字段](README.md#plc-报文字段)。`model.MovingFrameData.AxisData` 是 PLC 报文单轴，`acquisition_sdk.FrameAxisData` 是采数帧单轴，二者不可混用。修改轴数需同步 `AXIS_LIST_COUNT`、结构长度、PLC 程序、`MachineAxisMap` 及设备配置。
 
 分枪入口以 `distribute_for_machine(blockdata, machine_cfg, machine_id)` 返回该设备分枪结果；新增设备类型需在工厂分支选择对应分配器，并与运动规划的类型支持保持一致。保留 `BlockData` 等SDK数据结构约定，避免队列消费者拿到不同字段。
 
@@ -412,7 +412,7 @@ SDK依然会导入开放的报文、分枪和公共工具，所以 `.pyd` 不是
 | `z_spray_position` | flat子表中的平板Z喷涂位置 |
 | `top_chain_hold_enabled` | 兼容xn_updown2顶部停链喷涂开关 |
 
-清理和底座调整共用 [MachineAxisMap.py](model/motionplan/motionutil/MachineAxisMap.py) 的 78 轴映射。每侧有 12 根 X 轴，分别属于内翻转轴（1 根）、侧面云雀（8 根）、顶底云雀（2 根）和伺服二维（1 根）。读取 `max_limit_pos`、`max_limit_speed` 和 `safe_pos` 时，伺服二维的 X 使用下标 1，其余三类设备的 X 使用下标 2。列表下标从 0 开始。
+清理和底座调整共用 [MachineAxisMap.py](model/motionplan/motionutil/MachineAxisMap.py) 的 80 轴映射。每侧有 12 根 X 轴，分别属于内翻转轴（1 根）、侧面云雀（8 根）、顶底云雀（2 根）和伺服二维（1 根）。读取 `max_limit_pos`、`max_limit_speed` 和 `safe_pos` 时，伺服二维的 X 使用下标 1，其余三类设备的 X 使用下标 2。列表下标从 0 开始。
 
 不同项目的偏移公式与坐标方向不同，因此“偏移增加100mm”不保证物理上远离工件100mm。先用固定数据核对目标值及方向，再做现场小范围验证。手动改文件也不能绕过机械和PLC层面的约束。
 

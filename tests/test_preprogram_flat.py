@@ -41,7 +41,7 @@ class PreProgramFlatTests(unittest.TestCase):
         self.assertEqual((cmd["x"].Pos, cmd["y"].Pos, cmd["x"].Status), (0, 0, 0))
         self.block.fifo_frame_pos = 1800
         cmd, _ = self._move()
-        self.assertEqual(cmd, {"x": AxisData(265, 500), "y": AxisData(200, 300)})
+        self.assertEqual(cmd, {"x": AxisData(265, 500), "y": AxisData(200, 300), "r": AxisData()})
         self._feedback(3, 265, 200)
         self.assertEqual(self._move()[0]["x"].Status, 0)
         self.block.fifo_frame_pos = 1900
@@ -52,7 +52,7 @@ class PreProgramFlatTests(unittest.TestCase):
             self._feedback(3, 265, pos)
             cmd, done = self._move()
             self.assertFalse(done)
-            self.assertEqual(cmd, {"x": AxisData(265, 500, 1), "y": AxisData(target, 200)})
+            self.assertEqual(cmd, {"x": AxisData(265, 500, 1), "y": AxisData(target, 200), "r": AxisData()})
         self._feedback(3, 220, 450)
         self.assertEqual(self._move()[0]["x"].Status, 0)
 
@@ -125,7 +125,7 @@ class PreProgramFlatTests(unittest.TestCase):
         self.block.outside_data = [OutsideData(1400, 2000, 1450, 3200, 100, 900)]
         self._feedback(3, 215, 0)
         cmd, _ = self._move(out_front_x_offset=100, x_pos_speed=700, y_recip_speed=800)
-        self.assertEqual(cmd, {"x": AxisData(215, 500, 1), "y": AxisData(1500, 500)})
+        self.assertEqual(cmd, {"x": AxisData(215, 500, 1), "y": AxisData(1500, 500), "r": AxisData()})
         self.assertEqual(self._move(y_recip_speed=0, out_front_x_offset=100)[0]["x"].Status, 0)
 
     def test_short_stroke_distinguishes_endpoints_inside_position_tolerance(self):
