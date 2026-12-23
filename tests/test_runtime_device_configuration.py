@@ -13,6 +13,7 @@ from control.PlcCommunicationProcess import PlcCommunicationProcess
 from model.MovingFrameData import ReceiveMovingFrameData
 from model.motionplan.complete_workpiece.MotionCompleteWorkpiecePlanning import MotionCompleteWorkpiecePlanning
 from model.motionplan.frame_by_frame.MotionFrameByFramePlanning import MotionFrameByFramePlanning
+from model.motionplan.motionutil.MachineAxisMap import get_axis_index
 from model.telemetry.UiState import BaseState, UiState
 from model.utils.MachineConfigUtil import MACHINE_CONFIG_FILE_BY_STRATEGY
 from model.utils.QueueUtil import FaultOnFullQueue
@@ -166,6 +167,8 @@ class RuntimeDeviceConfigurationTests(unittest.TestCase):
         frames = proc.frame_queue_manager.queues["left"][1]
         first = frames[0]
         ctx = side._build_context(first["machine_cfg"], first["runtime_cfg"]["flat"], proc.plc_data, block, "flat")
+        # 平板交接以 Z 轴已到达本机绝对喷涂位置为前提。
+        proc.plc_data.AxisList[get_axis_index("xn_side", "left", "z")].Pos = side._get_mode_z_target(ctx)
         with patch.object(side, "_resolve_spray_mode", return_value="flat"), patch.object(side, "_state_wait_flat_handoff", return_value=None) as handoff, \
                 patch.object(side, "_build_safe_axes_for_z_target", return_value=({}, False)) as prepare:
             side._try_flat_handoff(ctx, frames)

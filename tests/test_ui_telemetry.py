@@ -120,6 +120,7 @@ class UiTelemetryTests(unittest.TestCase):
         from model.utils.UiTelemetry import UiStatusPublisher
 
         runtime = PipelineRuntime()
+        runtime.strategy_name = "frame_by_frame"
         runtime.ui_status_queue = queue.Queue()
         process = PlcCommunicationProcess(queue.Queue(), queue.Queue(), queue.Queue())
         runtime.plc_handler = process

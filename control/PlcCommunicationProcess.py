@@ -29,6 +29,7 @@ from model.motionplan.continuous_bidirectional.ContinuousLidarScan import Contin
 from model.MovingFrameData import LIDAR_LIST_COUNT, ReceiveMovingFrameData, SendMovingFrameData
 from model.motionplan.frame_by_frame.MotionFrameByFramePlanning import MotionFrameByFramePlanning
 from model.motionplan.complete_workpiece.MotionCompleteWorkpiecePlanning import MotionCompleteWorkpiecePlanning
+from model.preprogram.PreProgramRepository import ProgramSnapshot
 from model.utils.StrategyUtil import is_complete_workpiece_mode, is_continuous_bidirectional_mode, validate_strategy_name
 from model.motionplan.continuous_bidirectional.MotionContinuousBidirectionalPlanning import MotionContinuousBidirectionalPlanning
 from model.utils.MachineConfigUtil import MACHINE_OFFSET_KEYS, get_machine_config_path, normalize_machine_config_offsets, normalize_machine_offset_values, resolve_spray_functions
@@ -98,6 +99,11 @@ class PlcCommunicationProcess(multiprocessing.Process):
         self.complete_workpiece_planner = cast(MotionCompleteWorkpiecePlanning, None)
         self.frame_queue_manager = cast(FrameQueueManager, None)
         self.gun_distributor = cast(GunDistributor, None)
+        # None 是自动规划，空快照仍是预编程，不能因此改走自动分枪。
+        self.preprogram_snapshot: ProgramSnapshot | None = None
+        self.preprogram_error = ""
+        self.preprogram_stop = ""
+        self._preprogram_cutoff_ns = 0
 
         self.max_fifo = 0
         self.max_retries = 3
@@ -271,8 +277,11 @@ class PlcCommunicationProcess(multiprocessing.Process):
         self.runtime_spray_config = TomlLoader.load(self.spray_config_path)
         self.mode_config = TomlLoader.load(self.mode_config_path)
         if is_complete_workpiece_mode(self.strategy_name):
-            self.complete_workpiece_planner = MotionCompleteWorkpiecePlanning(config_dir=self.config_dir)
-            self.gun_distributor = GunDistributor(machine_cfg=self.machine_config, config_dir=self.config_dir)
+            self.complete_workpiece_planner = MotionCompleteWorkpiecePlanning(
+                self.config_dir, preprogram_snapshot=self.preprogram_snapshot, machine_config=self.machine_config, read_data_cfg=self.read_data_config,
+            )
+            if self.preprogram_snapshot is None:
+                self.gun_distributor = GunDistributor(machine_cfg=self.machine_config, config_dir=self.config_dir)
         else:
             self.frame_by_frame_motion_planner = MotionFrameByFramePlanning(config_dir=self.config_dir)
         spray_mode = int(self.mode_config.get("spray_mode", 0) or 0)
@@ -621,6 +630,7 @@ class PlcCommunicationProcess(multiprocessing.Process):
             device_enable_error=getattr(self, "_enable_error", ""),
             txt_replay_fault=getattr(self, "txt_replay_fault", ""),
             realtime_queue_fault=getattr(self, "realtime_queue_fault", ""),
+            preprogram_error=getattr(self, "preprogram_stop", "") or getattr(self, "preprogram_error", ""),
             motion=(getattr(self.continuous_scan, "motion_status", "stopped")
                     if is_continuous_bidirectional_mode(self.strategy_name) and hasattr(self, "continuous_scan")
                     else self.chain_motion_status),
@@ -661,11 +671,17 @@ class PlcCommunicationProcess(multiprocessing.Process):
                 status = "moving_forward"
             elif pulse_delta < -self.diff_start_pulse:
                 status = "moving_reverse"
+        motion_status = status
+        if self.preprogram_snapshot is not None and len(self.pulse_history) >= 2:
+            # 五帧平均方向可能掩盖刚发生的停链或反转，开枪还需最近一次实际位移为正。
+            step = self._calc_delta_mm_with_wrap(pulse / self.pulse_to_mm, self.pulse_history[-2] / self.pulse_to_mm)
+            if step <= 0:
+                motion_status = "moving_reverse" if step < 0 else "stopped"
 
         last_status = getattr(self, "chain_motion_status", None)
         self.chain_motion_status = status
         if hasattr(self, "plc_data") and self.plc_data is not None:
-            setattr(self.plc_data, "ChainStatus", status)
+            setattr(self.plc_data, "ChainStatus", motion_status)
 
         if last_status != status:
             if status in ("moving_forward", "moving_reverse") and last_status == "stopped":
@@ -916,37 +932,70 @@ class PlcCommunicationProcess(multiprocessing.Process):
     def _process_workpiece_data(self):
         """complete_workpiece 模式处理整件数据队列。"""
         source_queue = self.machine_data_queue or self.raw_data_queue
+        if self.preprogram_snapshot is not None and self.plc_reconnect_pending:
+            self._clear_all_frame_queues()
+            self.plc_reconnect_pending = False
         try:
-            while not source_queue.empty():
+            while True:
                 machine_data = source_queue.get_nowait()
                 if not isinstance(machine_data, dict):
                     continue
-
+                if self.preprogram_snapshot is not None and not self._accept_preprogram_packet(machine_data):
+                    continue
                 self._update_lidar_status_from_packet(machine_data)
                 if self._should_skip_raw_packet():
                     continue
-
-                for direction, payload in machine_data.items():
-                    if direction == "lidar_status":
-                        continue
-                    if direction not in self.frame_queue_manager.queues:
-                        continue
-                    if not isinstance(payload, dict):
-                        continue
-
-                    stop_pulse = payload.get("stop_pulse")
-                    # stop_pulse = self.plc_data.ChainPulse  # TODO ：调用数据调试时使用
-                    base_block_data = payload.get("data")
-                    for sn in self.frame_queue_manager.queues[direction].keys():
-                        block_data = self._build_machine_workpiece(base_block_data, sn)
-                        # push_workpiece 会深拷贝整个队列项，连同本次分枪使用的设备参数一起固定。
-                        frame_item = {"stop_pulse": stop_pulse, "data": block_data, "machine_cfg": self.machine_config[str(sn)], "runtime_cfg": self.runtime_machine_config[sn]}
-                        logger.info(f"Push complete workpiece data to queue: direction={direction}, sn={sn}, stop_pulse={stop_pulse}, block_data={block_data}")
-                        success, insert_index, shifted = self.frame_queue_manager.push_workpiece(direction=direction, sn=sn, data=frame_item)
-                        if success and insert_index is not None:
-                            self._update_workpiece_tracking_after_push(direction, sn, insert_index, shifted)
+                self._enqueue_workpiece(machine_data)
+        except Empty:
+            return
         except Exception as e:
-            logger.error(f"Error processing machine queue: {str(e)}")
+            logger.exception("Error processing machine queue")
+            if self.preprogram_snapshot is not None:
+                self.preprogram_error = f"预编程工件入队失败，{e}"
+                self._clear_all_frame_queues()
+
+    def _accept_preprogram_packet(self, packet: dict) -> bool:
+        if packet.get("plc_generation", self.plc_connection_generation) != self.plc_connection_generation:
+            return False
+        if self._preprogram_cutoff_ns and packet.get("preprogram_epoch", 0) <= self._preprogram_cutoff_ns:
+            return False
+        if packet.get("preprogram_error"):
+            self.preprogram_error = str(packet["preprogram_error"])
+            self._update_lidar_status_from_packet(packet)
+            return False
+        if "left" not in packet and "right" not in packet:
+            return True
+        left, right = packet.get("left"), packet.get("right")
+        if isinstance(left, dict) and isinstance(right, dict):
+            number, status = left.get("program_number"), left.get("match_status")
+            valid = type(number) is int and ((number > 0 and status == "matched") or (number == 0 and status == "unmatched"))
+            if valid and (number, status) == (right.get("program_number"), right.get("match_status")):
+                self.preprogram_error = ""
+                return True
+        self.preprogram_error = "预编程工件缺少左右设备数据或工件匹配序号不一致"
+        logger.error(self.preprogram_error)
+        return False
+
+    def _enqueue_workpiece(self, machine_data: dict) -> None:
+        for direction, queues in self.frame_queue_manager.queues.items():
+            payload = machine_data.get(direction)
+            if not isinstance(payload, dict):
+                continue
+            for sn in queues:
+                # push_workpiece 为每台设备深拷贝工件，输送位置和参数互不影响。
+                item = {"stop_pulse": payload.get("stop_pulse"), "machine_cfg": self.machine_config[str(sn)], "runtime_cfg": self.runtime_machine_config[sn]}
+                if self.preprogram_snapshot is not None:
+                    item.update(data=payload["data"], program_number=payload["program_number"], match_status=payload["match_status"])
+                else:
+                    item["data"] = self._build_machine_workpiece(payload.get("data"), sn)
+                    logger.info("Push complete workpiece data to queue: direction=%s, sn=%s, stop_pulse=%s, block_data=%s", direction, sn, item["stop_pulse"], item["data"])
+                success, index, shifted = self.frame_queue_manager.push_workpiece(direction=direction, sn=sn, data=item)
+                if not success or index is None:
+                    raise ValueError(f"SN {sn} 的完整工件队列不可用")
+                self._update_workpiece_tracking_after_push(direction, sn, index, shifted)
+                if shifted and self.preprogram_snapshot is not None:
+                    self.complete_workpiece_planner._reset_device_motion_state(item["machine_cfg"]["type"], sn)
+                    logger.warning("SN %s 工件队列已满，清除被移出工件的轨迹状态", sn)
 
     def _update_workpiece_tracking_after_push(self, direction: str, sn: int, insert_index: int, shifted: bool):
         """工件队列入队后同步位置跟踪索引，并让新工件首次从自身stop_pulse开始累计。"""
@@ -1222,6 +1271,10 @@ class PlcCommunicationProcess(multiprocessing.Process):
             self.last_lidar_status_log_time = 0.0
 
     def _clear_all_frame_queues(self):
+        if getattr(self, "preprogram_snapshot", None) is not None:
+            self._preprogram_cutoff_ns = time.perf_counter_ns()
+            for cfg in self.machine_config.values():
+                self.complete_workpiece_planner._reset_device_motion_state(cfg["type"], cfg["sn"])
         for direction in self.frame_queue_manager.active_directions:
             self.frame_queue_manager.clear(direction)
         self.last_workpiece_chain_mm = {}
@@ -1271,7 +1324,7 @@ class PlcCommunicationProcess(multiprocessing.Process):
         """清理和底座调整临时接管链条，保留原手动控制权、方向和设定速度供退出后使用。"""
         control = getattr(self, "manual_chain_control", 0)
         base = getattr(self, "base_planner", None)
-        if getattr(self, "cleaning_mode", False) or (base and base.state.exclusive):
+        if getattr(self, "preprogram_stop", "") or getattr(self, "cleaning_mode", False) or (base and base.state.exclusive):
             direction = control & 4 if control & 1 else self._manual_chain_direction_bit
             return 1 | direction, 0
         return control, getattr(self, "manual_chain_speed", 0)
@@ -1281,7 +1334,7 @@ class PlcCommunicationProcess(multiprocessing.Process):
             return
         action = command["manual_chain_action"]
         moving = bool(self.manual_chain_control & 2)
-        if action != "stop" and (self.cleaning_mode or self.base_planner.state.exclusive):
+        if action != "stop" and (self.cleaning_mode or self.base_planner.state.exclusive or self.preprogram_stop):
             return
         if action not in ("stop", "close") and (self._manual_chain_fault_stop or not self.plc_data.Status & 1):
             return
@@ -1388,6 +1441,8 @@ class PlcCommunicationProcess(multiprocessing.Process):
         self._enable_request_id = msg.get("device_enable_request_id")
         target = mask if mask & 1 else 0
         try:
+            if self.preprogram_stop and target & ~self.device_enable_mask:
+                raise ValueError(self.preprogram_stop)
             if msg.get("plc_generation", self.plc_connection_generation) != self.plc_connection_generation:
                 raise ValueError("PLC 已重连，请重新操作")
             validate_enable_transition(self.device_enable_mask, target, self.pc_auto_mode, self._all_devices_at_safe())
@@ -1464,6 +1519,9 @@ class PlcCommunicationProcess(multiprocessing.Process):
             logger.error(f"deal control queue error: {str(e)}")
 
     def _handle_config_update(self, sn: int, config: dict):
+        if self.preprogram_snapshot is not None:
+            logger.warning("预编程模式忽略运行中的设备参数修改，完整重启软件后生效")
+            return
         if "spray_functions" in config:
             resolve_spray_functions(config["spray_functions"])
         config = normalize_machine_offset_values(config, fill_missing=False)
@@ -1560,6 +1618,13 @@ class PlcCommunicationProcess(multiprocessing.Process):
                 frame.Operate |= AUTO_MODE_BIT
         else:
             frame = self._strategy_frame()
+            if self.preprogram_snapshot is not None and not self.preprogram_stop:
+                dispatcher = self.complete_workpiece_planner.preprogram
+                if dispatcher is not None and dispatcher.stop_reason:
+                    # 同一帧中其他设备可能已计算出开枪指令。先全部保持，随后按原联锁顺序回位。
+                    self.preprogram_stop = dispatcher.stop_reason
+                    frame.AxisList = hold_axes(self.plc_data.AxisList)
+                    chain_control, chain_speed = self._chain_command()
         frame.ChainControl = chain_control
         frame.ChainSpeed = chain_speed
         for lidar, count in zip(frame.LidarList, self.lidar_occlusion_counts, strict=True):

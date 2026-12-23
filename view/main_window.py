@@ -4,13 +4,14 @@ from pathlib import Path
 
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow, QScrollArea, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QListWidget, QMainWindow, QScrollArea, QStackedWidget, QVBoxLayout, QWidget
 
 from model.runtime.app_bootstrap import application_directory
 from model.telemetry.UiState import UiState
 from view.QtUiBridge import QtUiBridge
 from view.base_control_page import BaseControlPage
 from view.pages import DeviceConfigurationPage, RealtimeControlPage, DeviceControlPage
+from view.preprogram_page import PreprogramPage
 from view.lidar_status_page import LidarStatusPage
 from view.theme import CYAN, DANGER_BACKGROUND, DANGER_LINE, MUTED, build_industrial_stylesheet, ui_px
 from view.auth import authorize
@@ -18,8 +19,6 @@ from view.auth import authorize
 
 class IndustrialMainWindow(QMainWindow):
     TITLE = "JOIHEY · 智能喷涂控制中心"
-    ROUTES = ("realtime", "device_control", "configuration", "lidar_status", "base_control")
-    ROUTE_LABELS = ("实时控制", "设备控制", "设备配置", "激光状态", "底座控制")
 
     def __init__(self, controller, bridge: QtUiBridge | None = None, parent=None, *, release_date=None):
         super().__init__(parent)
@@ -81,28 +80,39 @@ class IndustrialMainWindow(QMainWindow):
         content = QHBoxLayout()
         self.navigation = QListWidget()
         self.navigation.setFixedWidth(ui_px(190))
-        for label in self.ROUTE_LABELS:
-            self.navigation.addItem(QListWidgetItem(label))
         self.navigation.currentRowChanged.connect(self._change_page)
         content.addWidget(self.navigation)
 
         self.workspace = QStackedWidget()
         self.realtime_page = RealtimeControlPage(self.controller)
         self.device_control_page = DeviceControlPage(self.controller)
-        self.configuration_page = DeviceConfigurationPage(self.controller)
         self.lidar_status_page = LidarStatusPage()
         self.base_control_page = BaseControlPage(self.controller)
         if self.bridge is not None and hasattr(self.bridge, "track_base_visibility"):
             self.bridge.track_base_visibility(self.base_control_page)
         self.base_control_page.stop_button.clicked.connect(self.realtime_page.stop_button.click)
-        for page in (self.realtime_page, self.device_control_page, self.configuration_page, self.lidar_status_page, self.base_control_page):
+        pages: list[tuple[str, str, QWidget]] = [("realtime", "实时控制", self.realtime_page), ("device_control", "设备控制", self.device_control_page)]
+        preprogram = getattr(self.controller, "preprogram_enabled", False) is True
+        self.configuration_page = None
+        self.preprogram_page = None
+        if not preprogram:
+            self.configuration_page = DeviceConfigurationPage(self.controller)
+            pages.append(("configuration", "设备配置", self.configuration_page))
+        pages.append(("lidar_status", "激光状态", self.lidar_status_page))
+        pages.append(("base_control", "底座控制", self.base_control_page))
+        if preprogram:
+            self.preprogram_page = PreprogramPage(self.controller)
+            pages.append(("preprogram", "预编程配置", self.preprogram_page))
+        self._routes = tuple(name for name, _, _ in pages)
+        for _, label, page in pages:
+            self.navigation.addItem(label)
             self.workspace.addWidget(page)
         content.addWidget(self.workspace, 1)
         layout.addLayout(content, 1)
         self.navigation.setCurrentRow(0)
 
     def route_names(self) -> tuple[str, ...]:
-        return self.ROUTES
+        return self._routes
 
     def _change_page(self, index: int) -> None:
         if index >= 0:
@@ -123,7 +133,8 @@ class IndustrialMainWindow(QMainWindow):
             self._last_header = header
         self.realtime_page.apply_state(state)
         self.device_control_page.apply_state(state)
-        self.configuration_page.apply_state(state)
+        if self.configuration_page is not None:
+            self.configuration_page.apply_state(state)
         self.lidar_status_page.apply_state(state)
         self.base_control_page.apply_state(state)
         if self._close_pending and not state.running and not state.stopping:
@@ -146,6 +157,9 @@ class IndustrialMainWindow(QMainWindow):
         if event is None:
             return
         if not self._close_authorized:
+            if self.preprogram_page is not None and not self.preprogram_page.confirm_changes():
+                event.ignore()
+                return
             if not authorize(self, self.controller):
                 event.ignore()
                 return

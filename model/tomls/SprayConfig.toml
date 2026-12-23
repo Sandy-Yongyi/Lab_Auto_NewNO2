@@ -12,6 +12,9 @@
 # 喷涂伺服定位公差，单位 mm
 spray_pos_tolerance = 20
 
+# 预编程轴有运动指令但未向目标靠近的最长时间，单位秒。超时关枪并请求停链。
+preprogram_stall_timeout_s = 60
+
 # 底座调整时全部 X 轴回安全位及每组左右 Z 轴到位超时（1～86400 秒），各阶段单独计时
 base_move_timeout_s = 180
 

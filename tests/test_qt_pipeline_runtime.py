@@ -35,18 +35,17 @@ class PipelineRuntimeTests(unittest.TestCase):
             self.assertEqual(11, MotionCompleteWorkpiecePlanning(config_dir=root).motion_to_target.tolerance)
 
     def test_invalid_machine_configuration_is_rejected_before_any_worker_starts(self):
+        import shutil
         import tempfile
         from pathlib import Path
         from control.PipelineRuntime import PipelineRuntime
 
-        runtime = PipelineRuntime()
         with tempfile.TemporaryDirectory() as directory:
-            config_dir = Path(directory)
+            config_dir = Path(directory) / "tomls"
+            shutil.copytree(Path(__file__).resolve().parents[1] / "model" / "tomls", config_dir)
             (config_dir / "ModeConfig.toml").write_text('strategy_name = 2\nspray_mode = 0\n', encoding="utf-8")
             (config_dir / "MachineConfig2.toml").write_text('[1]\nx_pos_speed = 300\nx_pos_speed = 500\n', encoding="utf-8")
-            runtime.toml_path = str(config_dir)
-            runtime.mode_config_path = str(config_dir / "ModeConfig.toml")
-            runtime.strategy_name = "complete_workpiece"
+            runtime = PipelineRuntime(str(config_dir))
             with patch("control.DataProcessingProcess.DataProcessingProcess"), \
                     patch("control.PipelineRuntime.manage_log_files"), \
                     patch("control.PipelineRuntime.PointCloudSaveService.from_config_file") as create_saver, \
@@ -92,10 +91,12 @@ class PipelineRuntimeTests(unittest.TestCase):
         self.assertFalse(any(device.online for device in devices))
 
     def test_qt_application_builder_connects_runtime_to_control_center(self):
+        from control.PipelineRuntime import PipelineRuntime
         from model.runtime.qt_main import build_controller
 
         controller = build_controller()
 
+        assert isinstance(controller._runtime, PipelineRuntime)
         self.assertEqual(controller.build_ui_state().chain_speed, controller._runtime.chain_speed)
 
     def test_control_center_exposes_existing_password_policy(self):

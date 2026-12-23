@@ -40,6 +40,15 @@ def is_complete_workpiece_mode(strategy_name: str) -> bool:
     return strategy_name == COMPLETE_WORKPIECE_STRATEGY
 
 
+def is_preprogram_enabled(strategy_name: str, mode_config: dict) -> bool:
+    if not is_complete_workpiece_mode(strategy_name):
+        return False
+    motion = mode_config.get("complete_workpiece_motio", 1)
+    if type(motion) is not int or motion not in (1, 2):
+        raise ValueError("complete_workpiece_motio 必须为整数 1（自动规划）或 2（预编程）")
+    return motion == 2
+
+
 def is_frame_by_frame_mode(strategy_name: str) -> bool:
     """是否为帧队列模式。"""
     validate_strategy_name(strategy_name)

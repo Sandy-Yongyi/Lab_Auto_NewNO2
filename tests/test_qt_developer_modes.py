@@ -41,6 +41,7 @@ class DeveloperModesTests(unittest.TestCase):
 
     def test_view_mode_loads_real_txt_into_qt_scene_without_device_or_save_workers(self):
         from PySide6.QtWidgets import QApplication
+        from control.PipelineRuntime import PipelineRuntime
         from model.runtime.qt_main import build_controller
         from view.pages import RealtimeControlPage
         qt_app = QApplication.instance() or QApplication([])
@@ -52,6 +53,7 @@ class DeveloperModesTests(unittest.TestCase):
                     patch("control.PipelineRuntime.LidarAcquisitionProcess") as lidar, \
                     patch("control.PipelineRuntime.PointCloudSaveService.from_config_file") as saving:
                 center = build_controller(control_type=3, data_path=str(path))
+                assert isinstance(center._runtime, PipelineRuntime)
                 center._runtime.read_data_config["workpiece_origin_side"] = "left"
                 center.start()
                 try:
@@ -60,6 +62,7 @@ class DeveloperModesTests(unittest.TestCase):
                     page = RealtimeControlPage(center)
                     page.apply_state(state)
                     np.testing.assert_array_equal([[0, 0, 0], [100, 200, 300]], page.point_cloud_view.points)
+                    assert page.point_cloud_view.colors is not None
                     self.assertTrue(np.all(page.point_cloud_view.colors.max(axis=1) >= 0.8))
                     self.assertTrue(np.all(page.point_cloud_view.colors[:, 0] < 0.35))
                     self.assertFalse(any(device.online for device in state.devices))
@@ -76,6 +79,7 @@ class DeveloperModesTests(unittest.TestCase):
                 center.start()
                 try:
                     state = self.wait_for(center, lambda state: state.points is not None)
+                    assert state.points is not None
                     np.testing.assert_array_equal([[9, 8, 7]], state.points)
                 finally:
                     self.stop_center(center)
@@ -83,9 +87,10 @@ class DeveloperModesTests(unittest.TestCase):
     def test_missing_file_is_rejected_before_plc_can_start(self):
         from control.PipelineRuntime import PipelineRuntime
         with tempfile.TemporaryDirectory() as directory:
+            config = self.configure(Path(directory))
             for control_type in (1, 3):
                 with self.subTest(control_type=control_type), patch("control.PipelineRuntime.PlcCommunicationProcess.create") as plc:
-                    runtime = PipelineRuntime(control_type=control_type, data_path=str(Path(directory) / "missing.txt"))
+                    runtime = PipelineRuntime(config, control_type=control_type, data_path=str(Path(directory) / "missing.txt"))
                     with self.assertRaises((ValueError, FileNotFoundError)):
                         runtime.start_pipeline()
                     self.assertFalse(runtime.running)
@@ -104,11 +109,10 @@ class DeveloperModesTests(unittest.TestCase):
             runtime.start_pipeline()
             try:
                 deadline = time.monotonic() + 20
-                while time.monotonic() < deadline:
-                    snapshot = runtime.poll()
-                    if snapshot.get("points") is not None:
-                        break
+                snapshot = runtime.poll()
+                while snapshot.get("points") is None and time.monotonic() < deadline:
                     time.sleep(0.02)
+                    snapshot = runtime.poll()
                 self.assertIsNotNone(snapshot.get("points"), snapshot.get("alarms"))
                 np.testing.assert_array_equal([[900, 10, 0], [800, 20, 100]], snapshot["points"])
                 self.assertEqual(contents, path.read_text(encoding="utf-8"))
@@ -166,6 +170,7 @@ class DeveloperModesTests(unittest.TestCase):
             save.assert_not_called()
 
     def test_malformed_txt_reports_error_and_stops_file_worker(self):
+        from control.PipelineRuntime import PipelineRuntime
         from model.runtime.qt_main import build_controller
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "bad.txt"
@@ -177,6 +182,7 @@ class DeveloperModesTests(unittest.TestCase):
                 self.assertFalse(state.running)
                 self.assertIsNone(state.points)
                 self.assertIn("XYZ", " ".join(state.alarms))
+                assert isinstance(center._runtime, PipelineRuntime)
                 self.assertFalse(center._runtime.has_live_workers())
             finally:
                 if center.running or center.stopping:
@@ -287,15 +293,19 @@ class DeveloperModesTests(unittest.TestCase):
 
     def test_view_window_uses_import_controls_and_readonly_configuration(self):
         from PySide6.QtWidgets import QApplication
-        from model.runtime.qt_main import build_controller
+        from control.ControlCenter import ControlCenter
+        from control.PipelineRuntime import PipelineRuntime
         from view.main_window import IndustrialMainWindow
         qt_app = QApplication.instance() or QApplication([])
         self.addCleanup(lambda: qt_app.processEvents())
-        center = build_controller(control_type=3, data_path="unused.txt")
+        config = self.configure(Path(self.enterContext(tempfile.TemporaryDirectory())))
+        runtime = PipelineRuntime(config, control_type=3, data_path="unused.txt")
+        center = ControlCenter(runtime, runtime.strategy_name)
         window = IndustrialMainWindow(center)
         self.assertIn("只画图", window.windowTitle())
         self.assertIn("导入 TXT", window.realtime_page.start_button.text())
         self.assertIn("停止查看", window.realtime_page.stop_button.text())
+        assert window.configuration_page is not None
         self.assertFalse(window.configuration_page.save_button.isEnabled())
         self.assertFalse(center.is_password_required())
 

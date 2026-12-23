@@ -6,6 +6,7 @@ status collection, and a snapshot consumable by either wx or PySide6.
 """
 from __future__ import annotations
 import time
+from copy import deepcopy
 from queue import Empty
 from typing import Any, Protocol
 from collections.abc import Callable
@@ -14,6 +15,7 @@ from model.telemetry.UiState import BaseState, LogEvent, UiState, TaskState
 from model.runtime.ShutdownCoordinator import ShutdownCoordinator
 from model.motionplan.BasePositionConfig import BaseTargets
 from model.motionplan.motionutil.DeviceEnableHelper import DEVICE_ENABLE_MASK, validate_enable_transition
+from model.preprogram.PreProgramRepository import PreProgramRepository, ProgramSnapshot
 
 
 class RuntimePort(Protocol):
@@ -37,6 +39,9 @@ class ControlCenter:
         async_stop: bool = False,
     ):
         self._runtime = runtime
+        self.preprogram_enabled = getattr(runtime, "preprogram_enabled", False) is True
+        self.preprogram_repository: PreProgramRepository | None = getattr(runtime, "preprogram_repository", None)
+        self.preprogram_snapshot: ProgramSnapshot = deepcopy(getattr(runtime, "preprogram_snapshot", {}))
         self._save_chain_speed = save_chain_speed
         self._send_control = send_control
         self._async_stop = async_stop

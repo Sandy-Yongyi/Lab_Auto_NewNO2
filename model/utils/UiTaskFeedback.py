@@ -49,6 +49,26 @@ def _continuous_task_feedback(process) -> TaskState:
     return TaskState(name="往复采集与工位流转", stage=stage, details=tuple(details))
 
 
+def _preprogram_feedback(process) -> TaskState:
+    planner = process.complete_workpiece_planner.preprogram
+    details = []
+    for key, cfg in process.machine_config.items():
+        sn = int(key)
+        queue = process.frame_queue_manager.queues[cfg["install_orietation"]][sn]
+        item = queue[0] if queue else None
+        number = item.get("program_number") if item else None
+        selection = "" if number is None else (f"序号 {number} · " if number else "未匹配 · ")
+        if process.device_returning_to_origin.get(sn):
+            stage = "回安全位"
+        elif not process.device_enable_mask & (1 << (sn + 1)):
+            stage = selection + "未开启"
+        else:
+            stage = planner.stages.get(sn, selection + "等待工件")
+        details.append(TaskDetailState(f"SN {sn}", stage))
+    stages = "\n".join(f"{item.name}  {item.status}" for item in details)
+    return TaskState(name="完整工件预编程", stage=stages, details=tuple(details))
+
+
 def build_task_summary(process) -> TaskState:
     """Only fields rendered by the realtime page; never traverse gun plans."""
     if process.strategy_name == "frame_by_frame":
@@ -59,6 +79,8 @@ def build_task_summary(process) -> TaskState:
                   "scanning": "往复扫描中", "complete": "本趟扫描完成", "retry_wait": "等待重采确认",
                   "retry_position": "重采定位中", "fault": "扫描故障"}
         return TaskState(name="往复采集与工位流转", stage=stages.get(getattr(scan, "stage", ""), "扫描阶段待反馈"))
+    if getattr(process, "preprogram_snapshot", None) is not None:
+        return _preprogram_feedback(process)
     planner = getattr(getattr(process, "complete_workpiece_planner", None), "xn_side_planner", None)
     states = getattr(planner, "_work_states", {})
     queues = getattr(getattr(process, "frame_queue_manager", None), "queues", {})
@@ -74,6 +96,8 @@ def build_task_summary(process) -> TaskState:
 
 
 def build_task_feedback(process) -> TaskState:
+    if getattr(process, "preprogram_snapshot", None) is not None:
+        return _preprogram_feedback(process)
     if process.strategy_name == "frame_by_frame":
         return _frame_task_feedback(process)
     if process.strategy_name == "continuous_bidirectional":

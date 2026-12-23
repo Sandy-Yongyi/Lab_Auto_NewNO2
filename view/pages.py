@@ -62,11 +62,22 @@ class RealtimeControlPage(QWidget):
         self.task_name = QLabel("等待任务")
         self.task_progress = QProgressBar()
         self.task_stage = QLabel("待机")
+        preprogram = getattr(controller, "preprogram_enabled", False) is True and getattr(controller, "control_type", 2) != 3
         task_panel.content_layout.addWidget(self.task_name)
-        task_panel.content_layout.addWidget(self.task_progress)
-        task_panel.content_layout.addWidget(self.task_stage)
+        if preprogram:
+            self.task_stage.setWordWrap(True)
+            self.task_stage.setTextFormat(Qt.TextFormat.PlainText)
+            self.task_stage.setAlignment(Qt.AlignmentFlag.AlignTop)
+            stages = QScrollArea()
+            stages.setWidgetResizable(True)
+            stages.setWidget(self.task_stage)
+            stages.setMinimumHeight(theme.ui_px(150))
+            task_panel.content_layout.addWidget(stages)
+        else:
+            task_panel.content_layout.addWidget(self.task_progress)
+            task_panel.content_layout.addWidget(self.task_stage)
         bottom = QHBoxLayout()
-        bottom.addWidget(task_panel, 1)
+        bottom.addWidget(task_panel, 2 if preprogram else 1)
         event_panel = Panel("最近事件")
         self.recent_events = RuntimeLogView()
         self.recent_events.setMaximumHeight(theme.ui_px(110))
@@ -83,6 +94,9 @@ class RealtimeControlPage(QWidget):
         self.scan_speed = QLabel("链条运动速度  待反馈")
         self.start_button = ControlButton("▶  启动自动喷涂", "primary")
         self.stop_button = ControlButton("■  安全停止", "danger")
+        if preprogram:
+            self.start_button.setText("▶  启动预编程喷涂")
+            self.chain_status.setWordWrap(True)
         if getattr(controller, "control_type", 2) == 3:
             self.start_button.setText("▶  导入 TXT 点云")
             self.stop_button.setText("■  停止查看")

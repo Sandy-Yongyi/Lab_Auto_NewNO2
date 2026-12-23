@@ -10,6 +10,7 @@ import time
 import queue
 import multiprocessing
 from math import isfinite
+from pathlib import Path
 from typing import Any, cast
 from collections import deque
 from dataclasses import replace
@@ -19,6 +20,7 @@ from acquisition_sdk import LidarAcquisitionProcess
 from model.utils.UiTelemetry import UiStatusPublisher
 from acquisition_sdk import PointCloudSaveService, stop_pipeline
 from model.motionplan.motionutil.DeviceEnableHelper import DEVICE_ENABLE_MASK
+from model.motionplan.complete_workpiece.PreProgramDispatcher import validate_preprogram_setup
 from model.utils.MachineConfigUtil import get_machine_config_path
 from model.utils.ConfigurationService import ConfigurationService
 from model.utils.LidarDirectionUtil import get_active_lidar_config
@@ -29,7 +31,22 @@ from model.telemetry.UiState import BaseState, DeviceState, LidarState, TaskStat
 from model.telemetry.RuntimeStateCollector import RuntimeStateCollector
 from model.utils.LoggerUtil import logger, manage_log_files, log_directory
 from model.utils.QueueUtil import DropOldestQueue, FaultOnFullQueue, QueueLimits
-from model.utils.StrategyUtil import is_complete_workpiece_mode, strategy_name_from_code
+from model.utils.StrategyUtil import is_complete_workpiece_mode, is_preprogram_enabled, strategy_name_from_code
+from model.preprogram.PreProgramRepository import PreProgramRepository, ProgramSnapshot
+from model.preprogram.CabinetTypeRecognizer import CabinetTypeRecognizer
+
+
+class PreprogramInput:
+    """给完整工件标记入队时间，供 PLC 丢弃清队前仍在分区的旧件。"""
+
+    def __init__(self, output):
+        self.output = output
+
+    def put(self, packet):
+        return self.output.put({**packet, "preprogram_epoch": time.perf_counter_ns()})
+
+    def cancel_join_thread(self):
+        self.output.cancel_join_thread()
 
 
 class SubprocessRedirect:
@@ -74,6 +91,19 @@ class PipelineRuntime:
         self.mode_config_path = os.path.join(self.toml_path, "ModeConfig.toml")
         self.mode_config = TomlLoader.load(self.mode_config_path)
         self.strategy_name = strategy_name_from_code(self.mode_config.get("strategy_name"))
+        self.preprogram_enabled = is_preprogram_enabled(self.strategy_name, self.mode_config)
+        self.cabinet_config = None
+        self.preprogram_repository: PreProgramRepository | None = None
+        self.preprogram_snapshot: ProgramSnapshot = {}
+        if self.preprogram_enabled:
+            # 运行参数只在软件启动时加载，启停采集和界面保存都不刷新。
+            root = Path(self.toml_path).resolve()
+            if root.name.lower() == "tomls":
+                root = root.parent
+                if root.name.lower() == "model":
+                    root = root.parent
+            self.preprogram_repository = PreProgramRepository(root / "data" / "PreProgram.db", read_only=control_type == 3)
+            self.preprogram_snapshot = self.preprogram_repository.load_all()
         self.read_data_config_path = os.path.join(self.toml_path, "ReadDataConfig.toml")
         self.configuration_service = ConfigurationService(self.read_data_config_path, self.mode_config_path)
         self.read_data_config = self.configuration_service.load_read_data()
@@ -131,24 +161,41 @@ class PipelineRuntime:
         self.processes.append(process)
         self.process_heartbeats[process] = heartbeat
 
+    def _load_start_mode(self) -> dict:
+        mode_config = TomlLoader.load(self.mode_config_path)
+        configured_strategy = strategy_name_from_code(mode_config.get("strategy_name"))
+        if configured_strategy != self.strategy_name or is_preprogram_enabled(configured_strategy, mode_config) != self.preprogram_enabled:
+            raise ValueError("运行策略已变更，请重新启动软件后启动设备")
+        if self.preprogram_enabled:
+            origin = self.configuration_service.load_read_data().get("translate_data_origin")
+            if type(origin) is not int or origin != 1:
+                raise ValueError("预编程要求 ReadDataConfig.toml 中的 translate_data_origin = 1（统一原点）")
+            partition = TomlLoader.load(os.path.join(self.toml_path, "ProcessConfig.toml")).get("find_boundary_type")
+            if type(partition) is not int or partition != 2:
+                raise ValueError("预编程要求 ProcessConfig.toml 中的 find_boundary_type = 2（自动分区）")
+            if self.control_type != 3:
+                self.cabinet_config = TomlLoader.load(os.path.join(self.toml_path, "CabinetTypeConfig.toml"))
+                CabinetTypeRecognizer(self.cabinet_config)
+        return mode_config
+
     def start_pipeline(self) -> None:
         if self.running:
             return
         if self.has_live_workers():
             raise RuntimeError("仍有工作进程未退出，禁止重新启动")
-        mode_config = TomlLoader.load(self.mode_config_path)
-        configured_strategy = strategy_name_from_code(mode_config.get("strategy_name"))
-        if configured_strategy != self.strategy_name:
-            raise ValueError("运行策略已变更，请重新启动软件后启动设备")
+        mode_config = self._load_start_mode()
         files = resolve_txt_files(self.data_path, self.data_name) if self.control_type in (1, 3) else ()
         if self.control_type == 1 and self.strategy_name not in ("frame_by_frame", "complete_workpiece"):
             raise ValueError("TXT 联调目前支持 strategy_name=1/2，不支持策略 3")
         if self.control_type != 3:
             machine_path = get_machine_config_path(self.toml_path, self.strategy_name)
             try:
-                TomlLoader.load(machine_path)
+                machines = TomlLoader.load(machine_path)
             except (OSError, ValueError) as exc:
                 raise ValueError(f"设备配置无法加载：{machine_path}；{exc}") from exc
+            if self.preprogram_enabled:
+                spray = TomlLoader.load(os.path.join(self.toml_path, "SprayConfig.toml"))
+                validate_preprogram_setup(machines, spray, self.configuration_service.load_read_data())
         self._ui_feedback.clear()
         self._requested_device_enable_mask = 0
         self._manual_chain_requested = False
@@ -168,6 +215,7 @@ class PipelineRuntime:
         realtime_overflow = multiprocessing.Event() if self.control_type == 2 else None
         raw_channel = "txt_frames" if txt_frame_replay else "realtime_frames" if self.strategy_name == "frame_by_frame" else "raw_workpieces"
         raw_data_queue = self.queue_limits.create(raw_channel, drop_oldest=txt_frame_replay, overflow=realtime_overflow)
+        acquisition_output = PreprogramInput(raw_data_queue) if self.preprogram_enabled else raw_data_queue
         pulse_queue = self.queue_limits.create("pulse", drop_oldest=True)
         viz_queue = self.queue_limits.create("preview")
         self.collector.set_visualization_queue(viz_queue)
@@ -175,7 +223,7 @@ class PipelineRuntime:
         if self.control_type == 1:
             from control.DataProcessWorker import DataProcessWorker
             heartbeat = self._heartbeat()
-            loader = DataProcessWorker(raw_data_queue, pulse_queue, viz_queue, self.data_path,
+            loader = DataProcessWorker(acquisition_output, pulse_queue, viz_queue, self.data_path,
                                        data_name=self.data_name, strategy_name=self.strategy_name,
                                        config_dir=self.toml_path, heartbeat=heartbeat,
                                        heartbeat_interval_s=self.process_heartbeat_interval_s)
@@ -204,7 +252,7 @@ class PipelineRuntime:
             self._register(self.save_service.worker, self.save_service.heartbeat)
             heartbeat = self._heartbeat()
             lidar = LidarAcquisitionProcess(
-                pulse_queue=pulse_queue, raw_data_queue=raw_data_queue, viz_queue=viz_queue,
+                pulse_queue=pulse_queue, raw_data_queue=acquisition_output, viz_queue=viz_queue,
                 lidar_config=get_active_lidar_config(self.sys_config), config_dir=self.toml_path,
                 strategy_name=self.strategy_name, heartbeat=heartbeat,
                 heartbeat_interval_s=self.process_heartbeat_interval_s,
@@ -223,7 +271,8 @@ class PipelineRuntime:
             from control.DataProcessingProcess import DataProcessingProcess
             machine_data_queue = self.queue_limits.create("processed_workpieces", overflow=realtime_overflow)
             heartbeat = self._heartbeat()
-            processor = DataProcessingProcess(raw_data_queue, machine_data_queue, viz_queue, self.toml_path, heartbeat, self.process_heartbeat_interval_s)
+            processor = DataProcessingProcess(raw_data_queue, machine_data_queue, viz_queue, self.toml_path, heartbeat,
+                                              self.process_heartbeat_interval_s, cabinet_config=self.cabinet_config)
             processor.daemon = True
             processor.stdout = SubprocessRedirect(self.log_queue)
             processor.stderr = SubprocessRedirect(self.log_queue, is_stderr=True)
@@ -236,6 +285,8 @@ class PipelineRuntime:
             control_queue=self.control_queue, machine_data_queue=machine_data_queue, heartbeat=heartbeat,
             heartbeat_interval_s=self.process_heartbeat_interval_s, config_dir=self.toml_path,
         )
+        if self.preprogram_enabled:
+            plc.preprogram_snapshot = self.preprogram_snapshot
         plc.lidar_status_queue = getattr(self.lidar_acquisition, "lidar_status_queue", None)
         plc.daemon = True
         plc.txt_frame_replay = txt_frame_replay
@@ -403,6 +454,8 @@ class PipelineRuntime:
         realtime_fault = plc_feedback.get("realtime_queue_fault")
         if realtime_fault:
             alarms = (realtime_fault,) + alarms
+        if plc_feedback.get("preprogram_error"):
+            alarms = (plc_feedback["preprogram_error"], *alarms)
         if plc_online and self.strategy_name == "frame_by_frame":
             lidar_status = plc_feedback.get("lidar_status")
             fault_text = {1: "激光有遮挡", 2: "激光异常", 3: "激光断连"}.get(lidar_status)

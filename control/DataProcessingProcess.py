@@ -9,12 +9,12 @@ from model.utils.LoggerUtil import check_and_rotate_log
 from model.utils.ProcessHeartbeat import ProcessHeartbeat
 from model.utils.LidarDirectionUtil import SIDE_DIRECTIONS
 from acquisition_sdk import BlockData, DataFindBlocks, DataPartitionWholeCloud
+from model.preprogram.CabinetTypeRecognizer import CabinetTypeRecognizer
 from model.utils.WorkpieceOriginUtil import get_origin_side, transform_points_for_origin
 
 
 class DataProcessingProcess(multiprocessing.Process):
-    def __init__(self, raw_data_queue, machine_data_queue, viz_queue=None, config_dir=None,
-                 heartbeat=None, heartbeat_interval_s: float = 1.0):
+    def __init__(self, raw_data_queue, machine_data_queue, viz_queue=None, config_dir=None, heartbeat=None, heartbeat_interval_s: float = 1.0, *, cabinet_config=None):
         super().__init__()
         self.raw_data_queue = raw_data_queue
         self.machine_data_queue = machine_data_queue
@@ -23,6 +23,15 @@ class DataProcessingProcess(multiprocessing.Process):
         self._heartbeat = ProcessHeartbeat(heartbeat, heartbeat_interval_s)
         self.process_config = TomlLoader.load(os.path.join(self.config_dir, "ProcessConfig.toml"))
         self.read_data_config = TomlLoader.load(os.path.join(self.config_dir, "ReadDataConfig.toml"))
+        self.cabinet_recognizer = None
+        if cabinet_config is not None:
+            origin = self.read_data_config.get("translate_data_origin")
+            if type(origin) is not int or origin != 1:
+                raise ValueError("预编程要求 ReadDataConfig.toml 中的 translate_data_origin = 1（统一原点）")
+            partition = self.process_config.get("find_boundary_type")
+            if type(partition) is not int or partition != 2:
+                raise ValueError("预编程要求 ProcessConfig.toml 中的 find_boundary_type = 2（自动分区）")
+            self.cabinet_recognizer = CabinetTypeRecognizer(cabinet_config)
         self.draw_type = int(self.read_data_config.get("draw_type", 1))
         self.shutdown_flag = False
         # 标准输出重定向
@@ -69,6 +78,9 @@ class DataProcessingProcess(multiprocessing.Process):
         machine_data_queue数据格式：
         [方向1 stop_pulse, 方向1 xyz_data, 方向2 stop_pulse, 方向2 xyz_data, ...]
         """
+        if self.cabinet_recognizer is not None:
+            self.machine_data_queue.put(self._preprogram_packet(raw_data, self.cabinet_recognizer))
+            return
         result = {}
         lidar_status = int(raw_data.get("lidar_status", 0))
         result["lidar_status"] = lidar_status
@@ -116,6 +128,52 @@ class DataProcessingProcess(multiprocessing.Process):
         # 发送处理结果
         self.machine_data_queue.put(result)
         logger.info(f"Processed data sent to PLC queue:{result}")
+
+    def _preprogram_packet(self, raw_data: dict, recognizer: CabinetTypeRecognizer) -> dict:
+        """识别整件后一次性分发到两侧，拒绝的工件仍要传递激光反馈和采集批次。"""
+        if not isinstance(raw_data, dict):
+            return {"preprogram_error": "预编程工件数据包格式无效"}
+        feedback = ("lidar_status", "lidar_occlusion_counts", "plc_generation", "preprogram_epoch")
+        result = {key: raw_data[key] for key in feedback if key in raw_data}
+        try:
+            if result and raw_data.keys() == result.keys():
+                return result
+            origin = raw_data.get("translate_data_origin", 1 if "all_data" in raw_data else None)
+            if type(origin) is not int or origin != 1:
+                raise ValueError("预编程仅接受统一原点的完整工件")
+            points = np.asarray(raw_data.get("all_data"))
+            if points.ndim != 2 or not points.shape[0] or points.shape[1] < 3 or not np.isfinite(points[:, :3]).all():
+                raise ValueError("预编程缺少有效整件点云")
+            pulses = {}
+            for direction in SIDE_DIRECTIONS:
+                pulse = raw_data.get(f"{direction}_stop_pulse")
+                if pulse is None:
+                    pulse = raw_data.get("all_stop_pulse")
+                if isinstance(pulse, bool) or not isinstance(pulse, (int, np.integer)):
+                    raise ValueError(f"预编程缺少有效的 {direction} 停止脉冲")
+                pulses[direction] = int(pulse)
+            origin_data_dir = 2 if get_origin_side(self.read_data_config) == "right" else 1
+            block = self._build_block_data(points, int(result.get("lidar_status", 0)), data_dir=origin_data_dir, same_origin=True)
+            if block is None:
+                raise ValueError("预编程工件自动分区失败")
+            if isinstance(block.fifo_frame_pos, bool) or not isinstance(block.fifo_frame_pos, (int, np.integer)) or block.fifo_frame_pos < 0:
+                raise ValueError("预编程工件缺少有效的输送位置")
+            self._push_visualization_data(points, block)
+            number, status = recognizer.recognize(block)
+            if status == "ambiguous":
+                raise ValueError("预编程工件匹配到多个柜型")
+            if status not in ("matched", "unmatched"):
+                raise ValueError("预编程工件外框或内部分区无效")
+            logger.info("Preprogram workpiece: program_number=%s, match_status=%s, stop_pulses=%s", number, status, pulses)
+            for direction, pulse in pulses.items():
+                result[direction] = {"stop_pulse": pulse, "data": block, "program_number": number, "match_status": status}
+        except ValueError as exc:
+            result["preprogram_error"] = str(exc)
+            logger.warning("Preprogram workpiece rejected: %s", exc)
+        except Exception:
+            result["preprogram_error"] = "预编程工件分区或识别异常"
+            logger.exception("Preprogram workpiece processing failed")
+        return result
 
     @staticmethod
     def _has_valid_points(data):

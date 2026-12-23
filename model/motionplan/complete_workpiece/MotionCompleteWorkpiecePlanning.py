@@ -9,6 +9,7 @@ from model.motionplan.motionutil.MotionCleaningPlanning import MotionCleaningPla
 from model.motionplan.complete_workpiece.MotionOutFxCompleteWorkpiecePlanning import MotionOutFxCompleteWorkpiecePlanning
 from model.motionplan.motionutil.MotionToTarget import MotionToTarget
 from model.motionplan.complete_workpiece.MotionXNSidePlanning import MotionXNSidePlanning
+from model.motionplan.complete_workpiece.PreProgramDispatcher import PreProgramDispatcher
 from model.motionplan.complete_workpiece.WorkpieceMotionHelper import WorkpieceMotionHelper
 from model.MovingFrameData import SendMovingFrameData, create_axis_list
 from model.utils.LoggerUtil import logger
@@ -30,12 +31,18 @@ def _get_device_queue(machine_config: dict, frame_queue_manager, sn: int):
 class MotionCompleteWorkpiecePlanning:
     """完整工件模式下的统一运动规划入口。"""
 
-    def __init__(self, config_dir=None):
+    def __init__(self, config_dir=None, *, preprogram_snapshot=None, machine_config=None, read_data_cfg=None):
         config_dir = config_dir or os.path.join(os.getcwd(), "model", "tomls")
         spray_cfg = TomlLoader.load(os.path.join(config_dir, "SprayConfig.toml"))
         process_cfg = TomlLoader.load(os.path.join(config_dir, "ProcessConfig.toml"))
         self.motion_to_target = MotionToTarget(spray_cfg=spray_cfg)
         self.occupancy = MotionCleaningPlanning()
+        self.preprogram = None
+        if preprogram_snapshot is not None:
+            if machine_config is None or read_data_cfg is None:
+                raise ValueError("预编程需要设备配置和统一原点采数配置")
+            self.preprogram = PreProgramDispatcher(self.motion_to_target, spray_cfg, read_data_cfg, machine_config, preprogram_snapshot)
+            return
         motion_cfg = dict(spray_cfg=spray_cfg, motion_to_target=self.motion_to_target, motion_util=MotionUtil(spray_cfg=spray_cfg))
         self.out_fx_planner = MotionOutFxCompleteWorkpiecePlanning(**motion_cfg)
         self.xn_side_planner = MotionXNSidePlanning(process_cfg=process_cfg, **motion_cfg)
@@ -67,7 +74,7 @@ class MotionCompleteWorkpiecePlanning:
         servo_alarm = not bool(int(proc.plc_data.Status) & 1)
         logger.debug(f"plc_enable={plc_enable}, servo_alarm={servo_alarm}, Operate={operate}, {operate:016b}")
         lidar_abnormal = int(getattr(proc, "lidar_status", 0) or 0) in (1, 2, 3)
-        force_disable_all = (not plc_enable) or servo_alarm or lidar_abnormal
+        force_disable_all = (not plc_enable) or servo_alarm or lidar_abnormal or bool(self.preprogram and self.preprogram.stop_reason)
         effective_operate = 0 if force_disable_all else operate
 
         # logger.info("使能打开且伺服正常，处理各设备运动")
@@ -112,6 +119,8 @@ class MotionCompleteWorkpiecePlanning:
 
                 # 更新设备回原点状态
                 proc.device_origin_complete[sn] = all_ready
+                if self.preprogram and self.preprogram.expired_while_disabled(machine_cfg, device_queue):
+                    proc.after_spray_complete(direction, sn)
                 if device_operate_enabled or (should_return_safe and not all_ready):
                     enable_value |= 1 << device_bit
 
@@ -123,22 +132,7 @@ class MotionCompleteWorkpiecePlanning:
 
                 # 仅自动加工按工件固定参数，关闭回安全位和轴限位始终读取当前配置。
                 machine_cfg, runtime_cfg = WorkpieceMotionHelper.queued_config(device_queue, machine_cfg, runtime_cfg)
-                if machine_type == "out_fx":
-                    axis_cmds, done, _ = self.out_fx_planner.auto_out_fx_complete_move(
-                        machine_cfg=machine_cfg,
-                        runtime_cfg=runtime_cfg,
-                        plc_data=proc.plc_data,
-                        frame_queue=device_queue,
-                    )
-                elif machine_type == "xn_side":
-                    axis_cmds, done, _ = self.xn_side_planner.auto_xn_side_machine_move(
-                        machine_cfg=machine_cfg,
-                        runtime_cfg=runtime_cfg,
-                        plc_data=proc.plc_data,
-                        frame_queue=device_queue,
-                    )
-                else:
-                    axis_cmds = self.motion_to_target.hold_current_position(machine_cfg, proc.plc_data)
+                axis_cmds, done = self._move_enabled(machine_cfg, runtime_cfg, proc.plc_data, device_queue)
 
                 if axis_cmds:
                     apply_device_axes_to_list(proc.machine_config, sn, axis_cmds, axis_list)
@@ -148,8 +142,10 @@ class MotionCompleteWorkpiecePlanning:
 
                 # 设备正在运动，Operate 对应位发1
                 enable_value |= 1 << device_bit
+            if self.preprogram is not None:
+                self.preprogram.check_retraction(machine_cfg, proc.plc_data, axis_cmds)
         # 保存当前 Operate 状态作为下一次的 last_operate_state
-        proc.last_operate_state = operate
+        proc.last_operate_state = effective_operate if self.preprogram else operate
 
         moving_frame.AxisList = axis_list
         moving_frame.Operate = final_operate(operate, enable_value)
@@ -157,9 +153,23 @@ class MotionCompleteWorkpiecePlanning:
         moving_frame.Status = int(self.occupancy.has_any_workpiece(proc.frame_queue_manager))
         return moving_frame
 
+    def _move_enabled(self, machine_cfg, runtime_cfg, plc_data, device_queue):
+        if self.preprogram is not None:
+            return self.preprogram.move(machine_cfg, runtime_cfg, plc_data, device_queue)
+        if machine_cfg["type"] == "out_fx":
+            move = self.out_fx_planner.auto_out_fx_complete_move
+        elif machine_cfg["type"] == "xn_side":
+            move = self.xn_side_planner.auto_xn_side_machine_move
+        else:
+            return self.motion_to_target.hold_current_position(machine_cfg, plc_data), False
+        commands, done, _ = move(machine_cfg=machine_cfg, runtime_cfg=runtime_cfg, plc_data=plc_data, frame_queue=device_queue)
+        return commands, done
+
     def _reset_device_motion_state(self, machine_type, sn):
         """设备关闭时清理当前工件的主状态与往复子状态，避免重新开启后续喷旧工件。"""
-        if machine_type == "out_fx":
+        if self.preprogram is not None:
+            self.preprogram.reset_state(sn)
+        elif machine_type == "out_fx":
             self.out_fx_planner.reset_motion_state(sn)
         elif machine_type == "xn_side":
             self.xn_side_planner.reset_side_motion_state(sn)
