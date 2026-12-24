@@ -34,9 +34,9 @@ recip_reduce_distance = 100
 install_orietation = "left"
 max_limit_speed = [250, 500, 500, 150, 150]                 # Z, Y, X, R1, R2
 min_limit_pos = [0, 0, 0, -180, -180]                       # Z, Y, X, R1, R2
-max_limit_pos = [400, 1200, 1500, 180, 180]                   # Z, Y, X, R1, R2
+max_limit_pos = [1200, 1200, 1500, 180, 180]                   # Z, Y, X, R1, R2
 origin_pos = [1500]                                         # Y
-safe_pos = [104, 0, 0, 0, 0]                                  # Z, Y, X, R1, R2
+safe_pos = [284, 0, 0, 0, 0]                                  # Z, Y, X, R1, R2
 
 [1]
 sn = 1
@@ -74,9 +74,9 @@ recip_reduce_distance = 100
 install_orietation = "left"
 max_limit_speed = [250, 500, 500, 150]                            # Z, Y, X, R
 min_limit_pos = [0, 0, 0, -180]                                   # Z, Y, X, R
-max_limit_pos = [292, 1200, 1500, 180]                              # Z, Y, X, R
+max_limit_pos = [1328, 1200, 1500, 180]                              # Z, Y, X, R
 origin_pos = [1500, 1800, 2100, 2400, 2700, 3000, 3300, 3600]     # Y1, Y2, Y3, Y4, Y5, Y6, Y7, Y8
-safe_pos = [504, 0, 0, 0]                                           # Z, Y, X, R
+safe_pos = [1484, 0, 0, 0]                                           # Z, Y, X, R
 
 [1.flat]
 out_front_x_offset = 100
@@ -127,9 +127,9 @@ recip_reduce_distance = 100
 install_orietation = "left"
 max_limit_speed = [250, 500, 500, 150]                            # Z, Y, X, R
 min_limit_pos = [0, 0, 0, -180]                                   # Z, Y, X, R
-max_limit_pos = [4204, 1200, 1500, 180]                           # Z, Y, X, R
+max_limit_pos = [2188, 1200, 1500, 180]                           # Z, Y, X, R
 origin_pos = [1500, 1800]                                         # Y1, Y2
-safe_pos = [796, 0, 0, 0]                                           # Z, Y, X, R
+safe_pos = [2812, 0, 0, 0]                                           # Z, Y, X, R
 
 [3]
 sn = 3
@@ -207,9 +207,9 @@ recip_reduce_distance = 100
 install_orietation = "right"
 max_limit_speed = [250, 500, 500, 150, 150]                 # Z, Y, X, R1, R2
 min_limit_pos = [0, 0, 0, -180, -180]                       # Z, Y, X, R1, R2
-max_limit_pos = [500, 1200, 1500, 180, 180]                   # Z, Y, X, R1, R2
+max_limit_pos = [512, 1200, 1500, 180, 180]                   # Z, Y, X, R1, R2
 origin_pos = [1500]                                         # Y
-safe_pos = [804, 0, 0, 0, 0]                                  # Z, Y, X, R1, R2
+safe_pos = [788, 0, 0, 0, 0]                                  # Z, Y, X, R1, R2
 
 [5]
 sn = 5
@@ -247,9 +247,9 @@ recip_reduce_distance = 100
 install_orietation = "right"
 max_limit_speed = [250, 500, 500, 150]                            # Z, Y, X, R
 min_limit_pos = [0, 0, 0, -180]                                   # Z, Y, X, R
-max_limit_pos = [192, 1200, 1500, 180]                              # Z, Y, X, R
+max_limit_pos = [1688, 1200, 1500, 180]                              # Z, Y, X, R
 origin_pos = [1500, 1800, 2100, 2400, 2700, 3000, 3300, 3600]     # Y1, Y2, Y3, Y4, Y5, Y6, Y7, Y8
-safe_pos = [1304, 0, 0, 0]                                           # Z, Y, X, R
+safe_pos = [1300, 0, 0, 0]                                           # Z, Y, X, R
 
 [5.flat]
 out_front_x_offset = 100
@@ -300,9 +300,9 @@ recip_reduce_distance = 100
 install_orietation = "right"
 max_limit_speed = [250, 500, 500, 150]                            # Z, Y, X, R
 min_limit_pos = [0, 0, 0, -180]                                   # Z, Y, X, R
-max_limit_pos = [3504, 1200, 1500, 180]                           # Z, Y, X, R
+max_limit_pos = [2012, 1200, 1500, 180]                           # Z, Y, X, R
 origin_pos = [1500, 1800]                                         # Y1, Y2
-safe_pos = [1496, 0, 0, 0]                                           # Z, Y, X, R
+safe_pos = [2988, 0, 0, 0]                                           # Z, Y, X, R
 
 [7]
 sn = 7

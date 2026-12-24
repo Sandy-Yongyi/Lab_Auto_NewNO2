@@ -4,7 +4,7 @@
 
 ## 结构
 
-MotionFrameByFramePlanning 仅在自动模式且设备开启时分发调用，接收轴命令，不接收或存储横梁结果。顶/底设备继承 frame_by_frame/InOutFramePlanningBase，共用已验证的限位、反馈读取、首次/大幅 Y 调整等待、X 往复和异常关粉流程；各规划器实例的状态独立，按 SN 和机构编号保存。下梁检测仍属于私有 dataprocess 功能块。
+本文记录旧版独立机构的规划方式。现行实现见[顶底云雀规划](xn-updown-frame-planning.md)。
 
 ## 搜索窗口
 

@@ -138,7 +138,7 @@ strategy_name = 1
 
 TOML 中填写整数 `1/2/3`，内部模块之间使用策略名称字符串。更详细的开发入口和 TXT 规则见 [开发运行方式](docs/qt-developer-modes.md)。
 
-策略 1 的内外顶/底分别由 `MotionInOutUpPlanning`、`MotionInOutDownPlanning` 规划，上下梁识别仍由独立数据处理功能块完成；两类设备共用 `frame_by_frame/InOutFramePlanningBase` 的等待和往复状态机。详细规则见 [横梁检测](docs/beam-detection.md)、[内外顶规划](docs/inout-up-planning.md)、[内外底规划](docs/inout-down-planning.md)。
+策略 1 的顶底云雀由 `MotionXNUpdownFramePlanning` 管理两组机构的等待、回位和往复状态，`XNUpdownFrameSearchHelper` 负责查梁与目标搜索。详见[顶底云雀规划](docs/xn-updown-frame-planning.md)和[横梁检测](docs/beam-detection.md)。
 
 ## 当前界面
 

@@ -33,6 +33,12 @@ class XNUpdownFrameSearchHelper:
         if self.safety_beam < 0:
             raise ValueError("横梁安全距离不能为负")
 
+    @classmethod
+    def from_config(cls, process_cfg, read_data_cfg):
+        detection_cfg = dict(process_cfg)
+        detection_cfg.update({key: read_data_cfg[key] for key in ("y_threshold", "z_threshold") if key in read_data_cfg})
+        return cls(BeamDetector(detection_cfg), process_cfg.get("safety_beam", 80))
+
     def search(self, cfg, frame_stack, center_z, functions) -> tuple[XNUpdownTarget | None, XNUpdownTarget | None]:
         """center_z 已包含 Z 实际反馈。按 Y1、Y2 的功能顺序返回各自的喷涂目标。"""
         side = cfg["install_orietation"]

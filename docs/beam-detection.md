@@ -54,7 +54,7 @@ result = detector.find_for_side(side, z_position, search_front_z_offset, search_
 
 ## 当前接入范围
 
-`MotionFrameByFramePlanning` 只分发已开启设备，不直接调用检测器，也不存储横梁结果。MotionInOutUpPlanning / MotionInOutDownPlanning 分别通过公用 InOutFramePlanningBase 显式传入方向、Z 定位和搜索偏移，检测结果是设备规划内部的局部变量，对外只返回轴命令。当前不提供横梁结果查询接口。
+`MotionXNUpdownFramePlanning` 将设备 Z 定位加上 PLC 当前 Z 位置作为搜索中心。`XNUpdownFrameSearchHelper` 按方向和前后偏移调用横梁检测器，返回各组喷涂目标。
 
 内外顶/底均已接入独立路径规划，规则分别见 docs/inout-up-planning.md 和 docs/inout-down-planning.md。检测器本身仍不计算运动、不控制开枪。完整工件及其他设备规划不接入此功能。
 

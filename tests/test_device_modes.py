@@ -231,7 +231,8 @@ class DeviceModeTests(unittest.TestCase):
                 self.assertEqual(50, frame.AxisList[78].Pos)
                 self.assertTrue(proc.cleaning_returning)
                 last.Pos, last.Speed = 43, -1
-                self.assertEqual(5, proc._axis_to_moving_frame().ChainControl)
+                frame = proc._axis_to_moving_frame()
+                self.assertEqual((5, 0), (frame.ChainControl, frame.AxisList[78].Speed))
                 self.assertTrue(proc.cleaning_returning)
                 self.assertFalse(proc.cleaning_return_complete)
                 last.Speed = 0

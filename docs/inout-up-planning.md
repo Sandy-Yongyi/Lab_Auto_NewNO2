@@ -2,7 +2,7 @@
 
 实现文件：model/motionplan/frame_by_frame/MotionInOutUpPlanning.py。MotionFrameByFramePlanning 只在对应设备开启且进入自动运动分支时调用；关闭、故障安全返回、手动或清理时重置自动等待/往复状态。左右侧共用一个类，状态按设备 SN 和机构 1/2 分开。
 
-两组机构的等待、限位、反馈及 X 往复命令构建由 frame_by_frame/InOutFramePlanningBase 提供，内外顶文件保留顶部几何计算，与内外底使用不同实例和独立状态。
+本文记录旧版独立机构的规划方式。现行实现见[顶底云雀规划](xn-updown-frame-planning.md)。
 
 ## 配置
 

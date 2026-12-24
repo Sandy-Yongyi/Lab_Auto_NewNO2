@@ -62,7 +62,7 @@ def position_x_axes(proc, frame, *, extend: bool, tolerance: float) -> bool:
         if stopped_at_target(axis, target, tolerance):
             continue
         stopped = False
-        if axis.Pos != target:
+        if abs(axis.Pos - target) > tolerance:
             runtime = proc.runtime_machine_config.get(cfg["sn"], {})
             speed = runtime.get("x_pos_speed", cfg.get("x_pos_speed"))
             limit = get_axis_speed_limit(cfg, name, 0)

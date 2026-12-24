@@ -15,7 +15,6 @@ from model.utils.LoggerUtil import logger
 
 Z_INDICES = tuple(tuple(get_axis_map(kind, side)["z"] for side in SIDES) for kind in BASE_TYPES)
 BASE_ENABLE_MASK = 1
-Z_SETTLE_FRAMES = 3
 INTERLOCK_ERRORS = (ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError, OSError)
 
 
@@ -79,7 +78,6 @@ class MotionBasePlanning:
         self._deadline = 0.0
         self._move_timeout_s = DEFAULT_BASE_TIMEOUT_S
         self._held: list[tuple[int, int]] = []
-        self._settling: dict[int, tuple[int, int]] = {}
         self._sent_speeds = ()
         self._hold_exit = False
 
@@ -176,7 +174,6 @@ class MotionBasePlanning:
         validate_base_files(proc.machine_config_path, proc.machine_config)
         self._held = list(positions)
         self.state = replace(self.state, stage="moving", targets=targets)
-        # 只有目标完全没变时才直接修正配置。新下发的短行程仍需确认 PLC 响应。
         if positions == targets:
             self._finish(proc, positions)
             return
@@ -186,28 +183,10 @@ class MotionBasePlanning:
     def _select_next_group(self):
         group = self._pending_groups.pop(0)
         self._active_group = group
-        self._settling.clear()
         left, right = self.state.targets[group]
         self._deadline = time.monotonic() + self._move_timeout_s
         self.state = replace(self.state, message=f"正在调整{BASE_NAMES[group]}，左侧目标 {left} mm，右侧目标 {right} mm")
         logger.info(self.state.message)
-
-    def _z_settled(self, side: int, axis: AxisData) -> bool:
-        group = self._active_group
-        target = self.state.targets[group][side]
-        start = self._held[group][side]
-        if not stopped_at_target(axis, target, self.state.position_tolerance):
-            self._settling.pop(side, None)
-            return False
-        if not self.state.position_tolerance or axis.Pos == start:
-            # 短距离调整时，初始位置可能已经在公差内，不能把未响应的轴当成到位。
-            self._settling.pop(side, None)
-            return axis.Pos == target
-        # 部分 PLC 在 Z 轴移动期间也返回零速度，经过目标时不能提前切组。
-        previous, count = self._settling.get(side, (axis.Pos, 0))
-        count = count + 1 if previous == axis.Pos else 1
-        self._settling[side] = axis.Pos, count
-        return count >= Z_SETTLE_FRAMES
 
     def _move(self, proc, frame, positions):
         axes = proc.plc_data.AxisList
@@ -217,22 +196,23 @@ class MotionBasePlanning:
             left, right = positions[group]
             left_target, right_target = targets[group]
             raise ValueError(f"{BASE_NAMES[group]}到位超时（{self._move_timeout_s} 秒），左侧 {left}/{left_target} mm，右侧 {right}/{right_target} mm（实际/目标）")
+        tolerance = self.state.position_tolerance
         for i, pair in enumerate(positions):
-            if i != group and pair != self._held[i]:
+            if i != group and any(abs(actual - reference) > tolerance for actual, reference in zip(pair, self._held[i])):
                 raise ValueError(f"{BASE_NAMES[i]}的 Z 轴偏离保持位置")
         frame.Operate = BASE_ENABLE_MASK
-        settled = tuple(self._z_settled(side, axes[index]) for side, index in enumerate(Z_INDICES[group]))
-        if all(settled):
-            self._held[group] = positions[group]
+        # 单帧到位即撤销速度。切组和写盘仍需两侧反馈速度均为零。
+        if all(stopped_at_target(axes[index], target, tolerance) for index, target in zip(Z_INDICES[group], targets[group])):
+            # 已完成组按目标位置判断公差，未执行组仍以开始调整时的实测位置为基准。
+            self._held[group] = targets[group]
             if not self._pending_groups:
                 self._finish(proc, positions)
                 frame.Operate = 0
                 return
             self._select_next_group()
             group = self._active_group
-            settled = (False, False)
         pairs = base_pairs(proc.machine_config)
-        # 到位公差只用于停稳判定，前后邻车的实测位置仍是本组不可越过的边界。
+        # 前后邻车的实测位置仍是本组不可越过的边界。
         upper = positions[group + 1] if group < 2 else rail_ends(pairs)
         for side, name in enumerate(("左侧", "右侧")):
             target = targets[group][side]
@@ -240,8 +220,8 @@ class MotionBasePlanning:
                 raise ValueError(f"{name}{BASE_NAMES[group]}目标 {target} mm 小于{BASE_NAMES[group - 1]}实测位置 {positions[group - 1][side]} mm")
             if target > upper[side]:
                 raise ValueError(f"{name}{BASE_NAMES[group]}目标超出当前可用行程，目标 {target} mm，上限 {upper[side]} mm")
-        for device, index, target, stopped in zip(pairs[group], Z_INDICES[group], targets[group], settled):
-            if not stopped and axes[index].Pos != target:
+        for device, index, target in zip(pairs[group], Z_INDICES[group], targets[group]):
+            if abs(axes[index].Pos - target) > tolerance:
                 frame.AxisList[index] = AxisData(Pos=target, Speed=device["z_zeroing_speed"])
 
     def _finish(self, proc, positions):

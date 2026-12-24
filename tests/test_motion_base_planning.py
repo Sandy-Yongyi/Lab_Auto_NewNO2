@@ -362,7 +362,7 @@ class BasePlanningTests(unittest.TestCase):
                 self.set_mode(proc, True)
                 self.check_frame(proc, proc._axis_to_moving_frame(), {78: (50, 500)})
                 axis.Pos, axis.Speed = 43, 1
-                proc._axis_to_moving_frame()
+                self.check_frame(proc, proc._axis_to_moving_frame())
                 self.assertEqual("preparing", proc.base_planner.state.stage)
                 axis.Speed = 0
                 self.check_frame(proc, proc._axis_to_moving_frame())
@@ -376,7 +376,7 @@ class BasePlanningTests(unittest.TestCase):
                 self.assertEqual("failed", proc.base_planner.state.stage)
                 self.assertIn("安全位置", proc.base_planner.state.message)
 
-    def test_z_tolerance_waits_for_settled_feedback_and_saves_measured_gaps_in_all_modes(self):
+    def test_z_tolerance_stops_on_first_frame_and_saves_measured_gaps_in_all_modes(self):
         targets = ((500, 100), (2000, 1000), (3000, 2500))
         for code in STRATEGY_CODE_MAP:
             with self.subTest(code=code):
@@ -385,29 +385,15 @@ class BasePlanningTests(unittest.TestCase):
                 self.set_mode(proc, True)
                 axes = proc.plc_data.AxisList
                 self.check_frame(proc, self.submit(proc, targets), {30: (3000, 100), 70: (2500, 100)})
-                # 现场反馈的 Speed 始终为零，左侧途经目标后仍有几帧位置变化。
-                axes[70].Pos = 2504
-                for left in (2984, 2992, 3000, 3004, 3004, 2996, 2996):
-                    axes[30].Pos = left
-                    frame = proc._axis_to_moving_frame()
-                    self.assertEqual((0, 0), (frame.AxisList[5].Speed, frame.AxisList[45].Speed))
-                    self.assertEqual("moving", proc.base_planner.state.stage)
+                axes[30].Pos, axes[70].Pos = 2996, 2504
                 self.check_frame(proc, proc._axis_to_moving_frame(), {5: (2000, 100), 45: (1000, 100)})
                 axes[5].Pos, axes[45].Pos = 1980, 1021
-                for _ in range(3):
-                    frame = proc._axis_to_moving_frame()
-                self.check_frame(proc, frame, {45: (1000, 100)})
+                self.check_frame(proc, proc._axis_to_moving_frame(), {45: (1000, 100)})
                 axes[45].Pos, axes[45].Speed = 1020, 1
-                for _ in range(3):
-                    self.check_frame(proc, proc._axis_to_moving_frame(), {45: (1000, 100)})
+                self.check_frame(proc, proc._axis_to_moving_frame())
                 axes[45].Speed = 0
-                for _ in range(2):
-                    self.check_frame(proc, proc._axis_to_moving_frame(), {45: (1000, 100)})
                 self.check_frame(proc, proc._axis_to_moving_frame(), {0: (500, 100), 40: (100, 100)})
                 axes[0].Pos, axes[40].Pos = 504, 96
-                for _ in range(2):
-                    proc._axis_to_moving_frame()
-                    self.assertEqual(self.original, self.path.read_bytes())
                 self.check_frame(proc, proc._axis_to_moving_frame())
                 self.assertEqual("completed", proc.base_planner.state.stage)
                 self.assertEqual(targets, proc.base_planner.state.targets)
@@ -416,20 +402,34 @@ class BasePlanningTests(unittest.TestCase):
                     self.assertEqual(positions, tuple(device["safe_pos"][0] for device in pair))
                     self.assertEqual(strokes, tuple(device["max_limit_pos"][0] for device in pair))
 
-    def test_small_move_requires_actual_motion_and_does_not_relax_neighbor_limit(self):
+    def test_initial_position_and_fluctuation_within_tolerance_never_restart_z(self):
         proc = self.make_process(adjusting=False)
         proc.runtime_spray_config["spray_pos_tolerance"] = 20
+        axes = proc.plc_data.AxisList
+        axes[30].Pos = 3004
+        axes[5].Pos = 1496
         self.set_mode(proc, True)
-        self.check_frame(proc, self.submit(proc, ((0, 0), (10, 0), (10, 0))), {30: (10, 100)})
-        for _ in range(4):
-            self.check_frame(proc, proc._axis_to_moving_frame(), {30: (10, 100)})
-        proc.plc_data.AxisList[30].Pos = 8
-        for _ in range(3):
-            frame = proc._axis_to_moving_frame()
-            self.assertEqual(0, frame.AxisList[5].Speed)
-        self.assertEqual("failed", proc.base_planner.state.stage)
-        self.assertIn("超出当前可用行程", proc.base_planner.state.message)
-        self.assertEqual(self.original, self.path.read_bytes())
+        self.check_frame(proc, self.submit(proc, ((1000, 1000), (1500, 1500), (3000, 2500))), {70: (2500, 100)})
+        for position in (3000, 2996, 3004):
+            axes[30].Pos = position
+            self.check_frame(proc, proc._axis_to_moving_frame(), {70: (2500, 100)})
+        axes[70].Pos = 2496
+        self.check_frame(proc, proc._axis_to_moving_frame(), {45: (1500, 100)})
+
+    def test_inner_z_can_vary_inside_target_tolerance_after_switching_groups(self):
+        proc = self.make_process(adjusting=False)
+        proc.runtime_spray_config["spray_pos_tolerance"] = 20
+        axes = proc.plc_data.AxisList
+        axes[0].Pos, axes[40].Pos = 108, 808
+        axes[5].Pos, axes[45].Pos = 508, 1308
+        axes[30].Pos, axes[70].Pos = 3004, 2504
+        self.set_mode(proc, True)
+        self.submit(proc, ((200, 100), (800, 500), (3000, 2900)))
+        for left, right in ((184, 116), (184, 112), (220, 80)):
+            axes[0].Pos, axes[40].Pos = left, right
+            self.check_frame(proc, proc._axis_to_moving_frame(), {5: (800, 100), 45: (500, 100)})
+        axes[5].Pos, axes[45].Pos = 800, 500
+        self.check_frame(proc, proc._axis_to_moving_frame(), {70: (2900, 100)})
 
     def test_z_tolerance_does_not_allow_negative_feedback_or_drift_after_settling(self):
         for drift in (False, True):
@@ -444,7 +444,7 @@ class BasePlanningTests(unittest.TestCase):
                     axes[30].Pos, axes[70].Pos = 296, 304
                     for _ in range(3):
                         proc._axis_to_moving_frame()
-                    axes[30].Pos = 297
+                    axes[30].Pos = 279
                 else:
                     self.submit(proc, (0, 0, 0))
                     axes[30].Pos = -4
@@ -626,8 +626,6 @@ class BasePlanningTests(unittest.TestCase):
                         frame = proc._axis_to_moving_frame()
                     self.check_frame(proc, frame, {right: (right_z, 100)})
                     axes[right].Pos = right_z
-                    for _ in range(2):
-                        self.check_frame(proc, proc._axis_to_moving_frame())
                     self.assertEqual(self.original, self.path.read_bytes())
                     frame = proc._axis_to_moving_frame()
                 self.check_frame(proc, frame)
@@ -644,8 +642,6 @@ class BasePlanningTests(unittest.TestCase):
         self.set_mode(proc, True)
         self.check_frame(proc, self.submit(proc, (0, 0, 0)), {0: (0, 100), 40: (0, 100)})
         axes[0].Pos, axes[40].Pos = 0, 4
-        for _ in range(2):
-            self.check_frame(proc, proc._axis_to_moving_frame(), {40: (0, 100)})
         self.check_frame(proc, proc._axis_to_moving_frame())
         self.assertEqual("failed", proc.base_planner.state.stage)
         self.assertIn("右侧侧面云雀", proc.base_planner.state.message)

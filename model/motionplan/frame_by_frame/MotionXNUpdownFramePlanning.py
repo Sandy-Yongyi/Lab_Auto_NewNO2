@@ -1,29 +1,73 @@
 """顶底云雀按帧规划。两组机构由低到高固定分配，Z 只回安全位。"""
 
-from model.motionplan.frame_by_frame.InOutFramePlanningBase import InOutFramePlanningBase, InOutPairState
+import os
+from dataclasses import dataclass
+
+from model.MovingFrameData import AxisData
 from model.motionplan.frame_by_frame.XNUpdownFrameSearchHelper import XNUpdownFrameSearchHelper, XNUpdownTarget
-from model.motionplan.motionutil.MachineAxisMap import get_axis_position_limits, get_axis_safe_pos, get_axis_speed_limit
+from model.motionplan.motionutil.MachineAxisMap import get_axis_index, get_axis_position_limits, get_axis_safe_pos, get_axis_speed_limit
+from model.motionplan.motionutil.MotionToTarget import MotionToTarget
 from model.motionplan.motionutil.MotionUtil import MotionUtil
 from model.utils.LoggerUtil import logger
 from model.utils.MachineConfigUtil import resolve_spray_functions
+from model.utils.TomlLoader import TomlLoader
 
 
-class MotionXNUpdownFramePlanning(InOutFramePlanningBase):
+@dataclass
+class _GroupState:
+    waiting_y: bool = True
+    returning_x: bool = False
+    toward_max: bool = True
+
+
+class MotionXNUpdownFramePlanning:
     AXES = ("z", "y1", "x1", "r1", "y2", "x2", "r2")
     ANGLES = {"out_up": 180, "in_up": 0, "in_down": 180, "out_down": 0}
     MIN_GAP = 300
 
     def __init__(self, process_cfg=None, read_data_cfg=None, spray_cfg=None, motion_to_target=None):
-        super().__init__(process_cfg, read_data_cfg, spray_cfg, motion_to_target)
-        self.search_helper = XNUpdownFrameSearchHelper(self.beam_detector, self.safety_beam)
+        config_dir = os.path.join(os.getcwd(), "model", "tomls")
+        process_cfg = process_cfg if process_cfg is not None else TomlLoader.load(os.path.join(config_dir, "ProcessConfig.toml"))
+        read_data_cfg = read_data_cfg if read_data_cfg is not None else TomlLoader.load(os.path.join(config_dir, "ReadDataConfig.toml"))
+        spray_cfg = spray_cfg if spray_cfg is not None else TomlLoader.load(os.path.join(config_dir, "SprayConfig.toml"))
+        self.search_helper = XNUpdownFrameSearchHelper.from_config(process_cfg, read_data_cfg)
+        self.large_move_threshold = int(process_cfg.get("beam_y_large_move_threshold", 300))
+        self.tolerance = int(spray_cfg.get("spray_pos_tolerance", 20))
+        if min(self.large_move_threshold, self.tolerance) < 0:
+            raise ValueError("Y 大幅移动阈值和到位公差不能为负")
+        self.motion_to_target = motion_to_target if motion_to_target is not None else MotionToTarget(spray_cfg=spray_cfg)
+        self._states: dict[tuple[int, int], _GroupState] = {}
+        self._errors: dict[int, str] = {}
         self._functions: dict[int, tuple[str, str] | None] = {}
 
     def reset_motion_state(self, sn=None):
-        super().reset_motion_state(sn)
         if sn is None:
+            self._states.clear()
             self._functions.clear()
         else:
+            self._reset_groups(int(sn))
             self._functions.pop(int(sn), None)
+
+    def _reset_groups(self, sn):
+        for group in (1, 2):
+            self._states.pop((sn, group), None)
+
+    @staticmethod
+    def _axis(machine_cfg, name, position, speed):
+        lower, upper = get_axis_position_limits(machine_cfg, name)
+        lower, upper = max(-32768, lower), min(32767, upper)
+        limit = min(32767, get_axis_speed_limit(machine_cfg, name))
+        if lower > upper or limit < 0:
+            raise ValueError(f"顶底云雀 {name} 限位无效")
+        return AxisData(Pos=max(lower, min(int(position), upper)), Speed=max(0, min(int(speed), limit)))
+
+    @staticmethod
+    def _feedback(machine_cfg, plc_data, name):
+        index = get_axis_index(machine_cfg["type"], machine_cfg["install_orietation"], name)
+        axes = getattr(plc_data, "AxisList", None)
+        if axes is None or index >= len(axes) or not hasattr(axes[index], "Pos"):
+            raise ValueError(f"顶底云雀 {name} 缺少 PLC 位置反馈")
+        return int(axes[index].Pos)
 
     def auto_xn_updown_move(self, machine_cfg, runtime_cfg, plc_data, frame_queue_manager):
         sn = int(machine_cfg["sn"])
@@ -54,7 +98,7 @@ class MotionXNUpdownFramePlanning(InOutFramePlanningBase):
         if self._functions.get(sn, functions) != functions or not r_ready:
             # 切换中即使再次选择了旧组合，也要完成本轮收枪。角度相同的不同功能同样需要重新定位。
             self._functions[sn] = None
-            super().reset_motion_state(sn)
+            self._reset_groups(sn)
             if not self._return_xy(cfg, current, commands, r_ready):
                 return commands
         self._functions[sn] = functions
@@ -62,11 +106,11 @@ class MotionXNUpdownFramePlanning(InOutFramePlanningBase):
         targets = self.search_helper.search(cfg, frame_queue_manager.frame_stack, center_z, functions)
         if not any(targets):
             if self._return_xy(cfg, current, commands, r_ready):
-                super().reset_motion_state(sn)
+                self._reset_groups(sn)
             else:
                 # 空帧不能解除大幅换高的等待。若下一帧恢复，仍需按最新目标确认到位。
                 for group in (1, 2):
-                    self._states[sn, group] = InOutPairState(returning_x=True)
+                    self._states[sn, group] = _GroupState(returning_x=True)
             return commands
         chain_running = getattr(plc_data, "ChainStatus", None) == "moving_forward" and getattr(plc_data, "ChainSpeed", None) != 0
         commands.update(self._plan_xy(cfg, current, functions, targets, chain_running))
@@ -74,7 +118,10 @@ class MotionXNUpdownFramePlanning(InOutFramePlanningBase):
 
     def _plan_xy(self, cfg, current, functions, targets, chain_running):
         commands = {}
-        origins = self._origin_heights(cfg, {})
+        origins = cfg.get("origin_pos")
+        if not isinstance(origins, (list, tuple)) or len(origins) != 2:
+            raise ValueError("顶底云雀 origin_pos 必须包含 Y1、Y2 两个离地高度")
+        origins = int(origins[0]), int(origins[1])
         heights = self._resolve_heights(cfg, functions, targets, origins)
         for group, (target, height, origin) in enumerate(zip(targets, heights, origins), 1):
             can_run = target is not None and target.can_reciprocate(height)
@@ -118,7 +165,7 @@ class MotionXNUpdownFramePlanning(InOutFramePlanningBase):
 
     def _group_commands(self, cfg, current, group, target: XNUpdownTarget | None, y_goal, can_run, chain_running):
         x, y = f"x{group}", f"y{group}"
-        state = self._states.setdefault((int(cfg["sn"]), group), InOutPairState())
+        state = self._states.setdefault((int(cfg["sn"]), group), _GroupState())
         y_error = abs(y_goal - current[y])
         x_safe = get_axis_safe_pos(cfg, x)
         retracted = abs(current[x] - x_safe) <= self.tolerance
